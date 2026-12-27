@@ -193,7 +193,7 @@ def test_api_propagates_source_errors(monkeypatch, status):
 
     monkeypatch.setattr("api.routes.fetch_corporate_actions", fail)
     with TestClient(app) as client:
-        assert client.get("/api/v1/corporate-actions?market=NASDAQ").status_code == 400
+        assert client.get("/api/v1/corporate-actions?market=LSE").status_code == 400
         response = client.get("/api/v1/corporate-actions?market=NSE")
         assert response.status_code == status
         assert response.json() == {"detail": "Source error."}

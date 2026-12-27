@@ -7,6 +7,7 @@ from fractions import Fraction
 from models import CorporateAction
 
 ACTION_NAMES = ("Dividend", "Bonus", "Stock Split")
+US_CA_SCOPE = "Common-stock actions with a published ex-dividend or split effective date."
 ACTION = re.compile(
     r"\b(?:(?P<variant>interim|final|special)\s+)?(?P<dividend>dividends?)\b"
     r"|\b(?P<bonus>bonus)(?:\s+(?:issue|shares?))?\b"
@@ -35,6 +36,13 @@ class CorporateActionsError(Exception):
 
 
 @dataclass(frozen=True)
+class ActionPart:
+    name: str
+    variant: str
+    terms: str | None
+
+
+@dataclass(frozen=True)
 class PublishedAction:
     security_id: str
     stock: str
@@ -47,13 +55,7 @@ class PublishedAction:
     updated_at: datetime | None = None
     status: str = ""
     disclosure: bool = False
-
-
-@dataclass(frozen=True)
-class ActionPart:
-    name: str
-    variant: str
-    terms: str | None
+    parts: tuple[ActionPart, ...] = ()
 
 
 def parse_ex_date(raw: str) -> date | None:
@@ -98,12 +100,14 @@ def dividend_terms(detail: str, face_value: Decimal | None) -> str | None:
                 face_value = positive_number(explicit_face_value[1])
         if face_value is not None:
             value = Decimal(percent[1].replace(",", "")) * face_value / 100
-    if value is None:
-        return None
+    return cash_per_share(value, "Rs. ") if value is not None else None
+
+
+def cash_per_share(value: Decimal, currency_prefix: str) -> str:
     rendered = format(value, "f")
     if "." in rendered:
         rendered = rendered.rstrip("0").rstrip(".")
-    return f"Rs. {rendered} per share"
+    return f"{currency_prefix}{rendered} per share"
 
 
 def action_parts(description: str, face_value: Decimal | None = None) -> list[ActionPart]:
@@ -155,7 +159,8 @@ def current_versions(rows: list[PublishedAction]) -> list[PublishedAction]:
 
 def upcoming_actions(rows: list[PublishedAction], today: date) -> tuple[list[CorporateAction], bool]:
     versions = current_versions(rows)
-    events = [(row, part) for row in versions for part in action_parts(row.description, row.face_value)]
+    events = [(row, part) for row in versions
+              for part in (row.parts or action_parts(row.description, row.face_value))]
     cancellations = [(row, part) for row, part in events if is_cancelled(row)]
     candidates = [(row, part) for row, part in events if not is_cancelled(row)]
     dated_by_stock: dict[tuple[str, str], list[tuple[PublishedAction, ActionPart]]] = {}

@@ -10,7 +10,7 @@ from helpers.trading_calendar import ET
 from main import market_movers
 from models import MarketDataError, MarketRequest
 from modules.input_validator import validate
-from providers.massive_provider import API_URL, GROUPED_PATH, TICKERS_PATH, listing_cursor
+from providers.massive_provider import API_URL, GROUPED_PATH, TICKERS_PATH, reference_cursor
 
 DAY = date(2026, 12, 28)
 PRIOR = date(2026, 12, 24)
@@ -165,4 +165,4 @@ def test_retries_basic_rate_limit(monkeypatch):
 
 def test_listing_cursor_cannot_redirect_credentials():
     with pytest.raises(MarketDataError):
-        listing_cursor("https://different.example/v3/reference/tickers?cursor=next")
+        reference_cursor("https://different.example/v3/reference/tickers?cursor=next", TICKERS_PATH)

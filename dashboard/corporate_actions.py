@@ -5,12 +5,13 @@ import pandas as pd
 import requests
 import streamlit as st
 
-from modules.corporate_actions import ACTION_NAMES
+from config import MARKETS, US_MARKETS
+from modules.corporate_actions import ACTION_NAMES, US_CA_SCOPE
 
 
 def show_corporate_actions(api_url: str) -> None:
     left, right = st.columns([1, 2])
-    market = left.selectbox("Exchange", ["NSE", "BSE"], key="ca_market")
+    market = left.selectbox("Exchange", MARKETS, key="ca_market")
     history = st.session_state.setdefault("corporate_actions", {})
     errors = st.session_state.setdefault("corporate_actions_errors", {})
 
@@ -18,7 +19,7 @@ def show_corporate_actions(api_url: str) -> None:
         try:
             with st.spinner("Fetching corporate actions…"):
                 response = requests.get(f"{api_url}/api/v1/corporate-actions",
-                                        params={"market": market}, timeout=(3, 120))
+                                        params={"market": market}, timeout=(3, 180 if market in US_MARKETS else 120))
                 result = response.json()
             if response.ok and isinstance(result, list):
                 history[market] = (
@@ -47,11 +48,14 @@ def show_corporate_actions(api_url: str) -> None:
         st.caption(source)
     if market in errors:
         st.warning("Showing the last successful fetch.")
+    if market in US_MARKETS:
+        st.caption(US_CA_SCOPE)
     if warning:
         st.caption(warning)
 
     counts = Counter(row["CA"].partition(" - ")[0] for row in actions)
-    for column, name, label in zip(st.columns(3), ACTION_NAMES, ("Dividends", "Bonus issues", "Stock splits")):
+    bonus_label = "Stock dividends" if market in US_MARKETS else "Bonus issues"
+    for column, name, label in zip(st.columns(3), ACTION_NAMES, ("Dividends", bonus_label, "Stock splits")):
         column.metric(label, counts[name], border=True)
     if actions:
         table = pd.DataFrame([{
