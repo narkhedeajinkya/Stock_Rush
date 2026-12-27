@@ -1,0 +1,11 @@
+fastapi>=0.115,<1
+httpx>=0.27,<1
+pandas>=2.2,<3
+plotly>=5.24,<7
+pydantic>=2.9,<3
+pytest>=8,<10
+python-dotenv>=1.0,<2
+requests>=2.32,<3
+streamlit>=1.65,<2
+tzdata>=2025.1
+uvicorn>=0.30,<1
