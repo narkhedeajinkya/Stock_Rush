@@ -50,6 +50,18 @@ NYSE and Nasdaq use Massive's dividends and splits APIs with the same MASSIVE_AP
 
 A licensed HTTPS JSON feed can be configured in the API process environment with STOCK_RUSH_NSE_CA_URL or STOCK_RUSH_BSE_CA_URL. The feed accepts a JSON array or an object with items and a same-origin next_url. Rows use stock, company_name, description, and ex_date, with optional security_code, face_value, action_id, supersedes_id, updated_at, and status. A feed can return an explicit null ex_date for an announced action.
 
+## IPO tracker
+
+In the dashboard, open **IPOs**, select NSE or BSE, then click **Load IPOs**. The tracker fetches live public data on demand without an API key or local input files.
+
+~~~powershell
+Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/ipos?market=BSE'
+~~~
+
+The response groups Mainboard and SME issues by lifecycle stage and reports source coverage. Unsupported markets return HTTP 400. If every source is unavailable, the API returns HTTP 503. Dates use India Standard Time, and issue sizes are in INR crore. Published exchange labels are required for supplementary records, and unknown application terms are left empty.
+
+The tracker includes dated filings from the previous year and unlisted closed offers from the past 14 days. NSE uses exchange calendars and offer documents. The IPO Guru calendars and SME pipeline provide supplementary coverage for NSE and BSE. BSE Mainboard filings and independent SEBI review are outside current coverage.
+
 ## US markets
 
 Put the key in the project-root .env file, beside config.py. Replace the sample value with your Massive Stocks API key.

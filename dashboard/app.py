@@ -8,6 +8,7 @@ import streamlit as st
 
 from config import MARKETS, US_MARKETS
 from dashboard.corporate_actions import show_corporate_actions
+from dashboard.ipo_view import show_ipos
 from helpers.trading_calendar import FIRST_SESSION, TradingCalendar
 
 API = os.getenv("STOCK_RUSH_API_URL", "http://127.0.0.1:8000").rstrip("/")
@@ -108,15 +109,16 @@ def show_market_movers():
         show_results(result)
 
 
-
 def app():
     st.set_page_config(page_title="Stock Rush", layout="wide")
     st.title("Stock Rush")
-    movers, actions = st.tabs(["Market movers", "Corporate actions"])
+    movers, actions, ipos = st.tabs(["Market movers", "Corporate actions", "IPOs"])
     with movers:
         show_market_movers()
     with actions:
         show_corporate_actions(API)
+    with ipos:
+        show_ipos(API)
 
 
 app()

@@ -8,7 +8,9 @@ from helpers.trading_calendar import TradingCalendar
 from main import market_movers
 from models import CorporateAction, MarketResponse
 from modules.corporate_actions import CorporateActionsError, US_CA_SCOPE, upcoming_actions
+from modules.ipos import IPOResponse
 from providers.corporate_actions import fetch_corporate_actions
+from providers.ipos import upcoming_ipos
 from providers.massive_corporate_actions import fetch_us_actions
 
 app = FastAPI(title="Stock Rush", version="1.0.0")
@@ -73,3 +75,14 @@ def get_corporate_actions(market: str, response: Response) -> list[CorporateActi
     if report.diagnostics:
         response.headers["X-CA-Diagnostics"] = " ".join(report.diagnostics)
     return actions
+
+
+@app.get("/api/v1/ipos", response_model=IPOResponse, responses={
+    400: {"model": IPOResponse},
+    503: {"model": IPOResponse},
+})
+def get_ipos(response: Response, market: str = "") -> IPOResponse:
+    result = upcoming_ipos(market)
+    response.status_code = {"unsupported": 400, "unavailable": 503}.get(result.coverage, 200)
+    response.headers["Cache-Control"] = "no-store"
+    return result
