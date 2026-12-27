@@ -150,9 +150,10 @@ def test_bse_403_uses_online_calendar_with_verified_scrip_codes(monkeypatch):
     report = bse_report(None, TODAY)
     assert calls == [BSE_CALENDAR, STOCK_EVENTS_UPCOMING, STOCK_EVENTS_ISSUERS]
     assert report.source == "Stock Events BSE-sourced calendar"
-    assert "HTTP 403" in report.warnings[0]
-    assert "2027-04-26" in report.warnings[1]
-    assert report.warnings[2].startswith("2 calendar entries")
+    assert "HTTP 403" in report.diagnostics[0]
+    assert "2027-04-26" in report.warnings[0]
+    assert "HTTP 403" not in " ".join(report.warnings)
+    assert report.diagnostics[1].startswith("2 calendar entries")
     actions, _ = upcoming_actions(report.records, TODAY)
     assert [(item.stock, item.CA, item.date) for item in actions] == [
         ("500001", "Dividend - Rs. 2 per share", FUTURE),
@@ -178,7 +179,8 @@ def test_bse_rss_fallback_exposes_limitations(monkeypatch):
     monkeypatch.setattr("providers.corporate_actions.download", download)
     report = bse_report(None, TODAY)
     assert report.source == "BSE corporate actions RSS"
-    assert "HTTP 403" in report.warnings[0]
+    assert "HTTP 403" in report.diagnostics[0]
+    assert "HTTP 403" not in " ".join(report.warnings)
     assert report.records[0].stock == "500001"
     assert report.records[0].ex_date == FUTURE
     assert len(report.records) == 1
@@ -211,7 +213,9 @@ def test_api_handles_empty_coverage(monkeypatch):
 
 def test_dashboard_displays_actions_and_coverage(monkeypatch):
     monkeypatch.setattr("api.routes.fetch_corporate_actions", lambda *args: ProviderReport(
-        [published("Interim Dividend - Rs 5", None)], "Fixture provider", ["Limited coverage."]
+        [published("Interim Dividend - Rs 5", None)], "Fixture provider",
+        warnings=["Actions awaiting an ex-date may be missing."],
+        diagnostics=["The official calendar returned HTTP 403."],
     ))
 
     with TestClient(app) as client:
@@ -222,6 +226,8 @@ def test_dashboard_displays_actions_and_coverage(monkeypatch):
             response.headers.update(incoming.headers)
             response._content = incoming.content
             assert response.headers["X-CA-Coverage"] == "partial"
+            assert "HTTP 403" not in response.headers["X-CA-Warning"]
+            assert "HTTP 403" in response.headers["X-CA-Diagnostics"]
             return response
 
         monkeypatch.setattr("requests.get", get)
@@ -231,4 +237,7 @@ def test_dashboard_displays_actions_and_coverage(monkeypatch):
         assert not dashboard.exception
         assert [metric.value for metric in dashboard.metric] == ["1", "0", "0"]
         assert dashboard.dataframe[0].value["Ex-date"].tolist() == ["Awaiting ex-date"]
-        assert dashboard.warning[0].value == "Limited coverage."
+        assert not dashboard.warning
+        assert any(caption.value == "Actions awaiting an ex-date may be missing." for caption in dashboard.caption)
+        details = next(expander for expander in dashboard.expander if expander.label == "Source details")
+        assert details.text[0].value == "The official calendar returned HTTP 403."

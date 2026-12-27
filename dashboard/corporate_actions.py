@@ -25,6 +25,7 @@ def show_corporate_actions(api_url: str) -> None:
                     result, response.headers.get("X-CA-Source", "Exchange feed"),
                     response.headers.get("X-CA-Fetched-At", ""),
                     response.headers.get("X-CA-Warning", ""),
+                    response.headers.get("X-CA-Diagnostics", ""),
                 )
                 errors.pop(market, None)
             elif isinstance(result, dict) and isinstance(result.get("detail"), str):
@@ -39,7 +40,7 @@ def show_corporate_actions(api_url: str) -> None:
     if market not in history:
         return
 
-    actions, source, fetched_at, warning = history[market]
+    actions, source, fetched_at, warning, *source_details = history[market]
     if fetched_at:
         st.caption(f"{source} · Last successful fetch {fetched_at}")
     else:
@@ -47,7 +48,7 @@ def show_corporate_actions(api_url: str) -> None:
     if market in errors:
         st.warning("Showing the last successful fetch.")
     if warning:
-        st.warning(warning)
+        st.caption(warning)
 
     counts = Counter(row["CA"].partition(" - ")[0] for row in actions)
     for column, name, label in zip(st.columns(3), ACTION_NAMES, ("Dividends", "Bonus issues", "Stock splits")):
@@ -62,3 +63,6 @@ def show_corporate_actions(api_url: str) -> None:
         st.info("No upcoming corporate actions in this feed.")
     st.download_button("Export JSON", data=json.dumps(actions, indent=2, ensure_ascii=False),
                        file_name=f"{market.lower()}-corporate-actions.json", mime="application/json")
+    if source_details and source_details[0]:
+        with st.expander("Source details"):
+            st.text(source_details[0])

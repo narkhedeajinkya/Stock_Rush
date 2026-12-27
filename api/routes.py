@@ -54,11 +54,14 @@ def get_corporate_actions(market: str, response: Response) -> list[CorporateActi
     if ambiguous:
         warnings.append("Some calendar changes could not be matched to a unique announcement.")
     if not actions and warnings:
-        raise HTTPException(503, "No upcoming actions could be verified. " + " ".join(warnings))
+        details = " ".join(warnings + report.diagnostics)
+        raise HTTPException(503, f"No upcoming actions could be verified. {details}")
     response.headers["X-CA-Source"] = report.source
     response.headers["X-CA-Coverage"] = "partial" if warnings else "complete"
     response.headers["X-CA-Fetched-At"] = datetime.now(IST).isoformat(timespec="seconds")
     response.headers["Cache-Control"] = "no-store"
     if warnings:
         response.headers["X-CA-Warning"] = " ".join(warnings)
+    if report.diagnostics:
+        response.headers["X-CA-Diagnostics"] = " ".join(report.diagnostics)
     return actions

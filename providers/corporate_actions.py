@@ -44,6 +44,7 @@ class ProviderReport:
     records: list[PublishedAction]
     source: str
     warnings: list[str] = field(default_factory=list)
+    diagnostics: list[str] = field(default_factory=list)
 
 
 def text(row: dict, *keys: str) -> str:
@@ -328,13 +329,15 @@ def stock_events_report(session: requests.Session, today: date) -> ProviderRepor
             actions.append(action)
     if not actions:
         raise CorporateActionsError(503, "Stock Events supplied no verifiable upcoming BSE equity actions.")
-    warnings = [
-        f"Stock Events snapshot dated {as_of.isoformat()} covers published actions through "
-        f"{through.isoformat()}. Pending ex-date coverage is limited."
-    ]
+    report = ProviderReport(actions, "Stock Events BSE-sourced calendar", [
+        f"Snapshot from {as_of.isoformat()} covers published actions through {through.isoformat()}. "
+        "Actions awaiting an ex-date may be missing."
+    ])
     if omitted:
-        warnings.append(f"{omitted} calendar entries lacked confirmed dividend terms or a verified BSE listing.")
-    return ProviderReport(actions, "Stock Events BSE-sourced calendar", warnings)
+        report.diagnostics.append(
+            f"{omitted} calendar entries lacked confirmed dividend terms or a verified BSE listing."
+        )
+    return report
 
 
 def bse_report(session: requests.Session, today: date) -> ProviderReport:
@@ -355,12 +358,12 @@ def bse_report(session: requests.Session, today: date) -> ProviderReport:
         report = stock_events_report(session, today)
     except CorporateActionsError as error:
         rss = bse_rss_rows(download(session, BSE_RSS, {}, f"{BSE}/rss-feed"))
-        return ProviderReport(rss, "BSE corporate actions RSS", [
-            warning,
-            f"Stock Events fallback unavailable. {error}",
-            "The public BSE RSS feed covers recent updates only and has incomplete pending ex-date coverage.",
-        ])
-    report.warnings.insert(0, warning)
+        return ProviderReport(
+            rss, "BSE corporate actions RSS",
+            warnings=["The BSE news feed covers recent updates. Actions awaiting an ex-date may be missing."],
+            diagnostics=[warning, f"Stock Events fallback unavailable. {error}"],
+        )
+    report.diagnostics.insert(0, warning)
     return report
 
 
