@@ -34,6 +34,20 @@ Open the [dashboard](http://127.0.0.1:8501) or [API documentation](http://127.0.
 Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/market-movers?market=NSE&date=2026-12-24'
 ~~~
 
+## Corporate actions
+
+Open the **Corporate actions** tab in Streamlit, select NSE or BSE, and select **Refresh actions**. The tab shows dividends, bonus issues, and stock splits, with undated announcements shown as **Awaiting ex-date**. It also provides source coverage, the last successful fetch time, and a JSON export.
+
+~~~powershell
+Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/corporate-actions?market=NSE'
+~~~
+
+A successful response is a JSON array of stock, company_name, CA, and date. The date is the exchange ex-date or null. The app uses the current date in India. The API includes coverage and source details in the X-CA-Coverage, X-CA-Source, and X-CA-Warning headers.
+
+NSE uses its action calendars for equities and SMEs and checks the last 30 days of structured action filings for pending ex-dates. BSE uses its exchange-wide calendar and falls back to its official RSS feed if the calendar is unavailable. RSS covers recent updates, and pending BSE actions are limited to what the exchange publishes through the active source. When coverage is incomplete and there are no verifiable results, the API returns HTTP 503. [NSE corporate actions](https://www.nseindia.in/companies-listing/corporate-filings-actions) · [BSE corporate actions](https://www.bseindia.com/corporates/corporate_act) · [BSE corporate actions RSS](https://www.bseindia.com/data/XML/CorpActionFeed.aspx)
+
+A licensed HTTPS JSON feed can be configured in the API process environment with STOCK_RUSH_NSE_CA_URL or STOCK_RUSH_BSE_CA_URL. The feed accepts a JSON array or an object with items and a same-origin next_url. Rows use stock, company_name, description, and ex_date, with optional security_code, face_value, action_id, supersedes_id, updated_at, and status. A feed can return an explicit null ex_date for an announced action.
+
 ## US markets
 
 Put the key in the project-root .env file, beside config.py. Replace the sample value with your Massive Stocks API key.

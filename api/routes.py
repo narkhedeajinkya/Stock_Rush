@@ -1,7 +1,13 @@
-from fastapi import FastAPI, Response
+from datetime import datetime
+
+from fastapi import FastAPI, HTTPException, Response
+
+from helpers.trading_calendar import IST
 
 from main import market_movers
-from models import MarketResponse
+from models import CorporateAction, MarketResponse
+from modules.corporate_actions import CorporateActionsError, upcoming_actions
+from providers.corporate_actions import fetch_corporate_actions
 
 app = FastAPI(title="Stock Rush", version="1.0.0")
 HTTP_STATUS = {
@@ -25,3 +31,34 @@ def get_market_movers(market: str, date: str, response: Response) -> MarketRespo
     result = market_movers(market, date)
     response.status_code = HTTP_STATUS.get(result.status, 200)
     return result
+
+
+@app.get("/api/v1/corporate-actions", response_model=list[CorporateAction], responses={
+    400: {"description": "Unsupported exchange"},
+    502: {"description": "Exchange request or response failed"},
+    503: {"description": "Source temporarily unavailable or incomplete"},
+})
+def get_corporate_actions(market: str, response: Response) -> list[CorporateAction]:
+    market = market.strip().upper()
+    if market not in {"NSE", "BSE"}:
+        raise HTTPException(400, "Choose NSE or BSE for corporate actions.")
+
+    try:
+        today = datetime.now(IST).date()
+        report = fetch_corporate_actions(market, today)
+        actions, ambiguous = upcoming_actions(report.records, today)
+    except CorporateActionsError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+    warnings = list(report.warnings)
+    if ambiguous:
+        warnings.append("Some calendar changes could not be matched to a unique announcement.")
+    if not actions and warnings:
+        raise HTTPException(503, "No upcoming actions could be verified. " + " ".join(warnings))
+    response.headers["X-CA-Source"] = report.source
+    response.headers["X-CA-Coverage"] = "partial" if warnings else "complete"
+    response.headers["X-CA-Fetched-At"] = datetime.now(IST).isoformat(timespec="seconds")
+    response.headers["Cache-Control"] = "no-store"
+    if warnings:
+        response.headers["X-CA-Warning"] = " ".join(warnings)
+    return actions

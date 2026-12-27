@@ -7,6 +7,7 @@ import requests
 import streamlit as st
 
 from config import MARKETS, US_MARKETS
+from dashboard.corporate_actions import show_corporate_actions
 from helpers.trading_calendar import FIRST_SESSION, TradingCalendar
 
 API = os.getenv("STOCK_RUSH_API_URL", "http://127.0.0.1:8000").rstrip("/")
@@ -88,9 +89,7 @@ def show_results(result):
         st.json({"sources": result["sources"], **result["diagnostics"]}, expanded=1)
 
 
-def app():
-    st.set_page_config(page_title="Stock Rush", layout="wide")
-    st.title("Stock Rush")
+def show_market_movers():
     st.caption("End-of-day market movers")
     left, right = st.columns([1, 2])
     market = left.selectbox("Exchange", MARKETS)
@@ -107,6 +106,17 @@ def app():
     result = st.session_state.get("market_result")
     if result:
         show_results(result)
+
+
+
+def app():
+    st.set_page_config(page_title="Stock Rush", layout="wide")
+    st.title("Stock Rush")
+    movers, actions = st.tabs(["Market movers", "Corporate actions"])
+    with movers:
+        show_market_movers()
+    with actions:
+        show_corporate_actions(API)
 
 
 app()
