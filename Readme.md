@@ -34,6 +34,22 @@ Open the [dashboard](http://127.0.0.1:8501) or [API documentation](http://127.0.
 Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/market-movers?market=NSE&date=2026-12-24'
 ~~~
 
+## Corporate actions
+
+Open the **Corporate actions** tab in Streamlit, select NSE, BSE, NYSE, or NASDAQ, and select **Refresh actions**. The tab shows dividends, bonus issues, and stock splits, with undated announcements shown as **Awaiting ex-date**. It also provides source coverage, the last successful fetch time, and a JSON export.
+
+~~~powershell
+Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/corporate-actions?market=NSE'
+~~~
+
+A successful response is a JSON array of stock, company_name, CA, and date. The date is the ex-date, the effective date for a split, or null when an India feed carries an undated announcement. The app uses India Standard Time for NSE and BSE and U.S. Eastern Time for NYSE and Nasdaq. The API includes coverage and source details in the X-CA-Coverage, X-CA-Source, and X-CA-Warning headers. HTTP errors from optional sources and details about omitted entries appear under Source details and in the X-CA-Diagnostics header when results are available.
+
+NSE uses its action calendars for equities and SMEs and checks the last 30 days of structured action filings for pending ex-dates. BSE first tries its exchange-wide calendar. If that request fails, Stock Rush automatically reads the public Stock Events calendar and issuer index in memory, filters to BSE-sourced equity actions, and uses the BSE scrip codes. No file or API key is required. The fallback shows its snapshot date and coverage window. Pending filings and dividends without confirmed terms can be missing. The official BSE RSS feed is the final fallback and covers recent updates. When coverage is incomplete and there are no verifiable results, the API returns HTTP 503. [NSE corporate actions](https://www.nseindia.in/companies-listing/corporate-filings-actions) · [BSE corporate actions](https://www.bseindia.com/corporates/corporate_act) · [BSE corporate actions RSS](https://www.bseindia.com/data/XML/CorpActionFeed.aspx) · [Stock Events public data and API](https://stocks.events/data)
+
+NYSE and Nasdaq use Massive's dividends and splits APIs with the same MASSIVE_API_KEY used for market movers. The scan filters to common stocks by primary listing exchange. It displays dated cash dividends in the declared currency, forward and reverse splits in old-to-new share ratios, and stock dividends in the Bonus category as new shares per existing share. The US scan covers published dates, and the API describes that scope in X-CA-Scope. [Massive dividends](https://massive.com/docs/rest/stocks/corporate-actions/dividends) · [Massive splits](https://massive.com/docs/rest/stocks/corporate-actions/splits)
+
+A licensed HTTPS JSON feed can be configured in the API process environment with STOCK_RUSH_NSE_CA_URL or STOCK_RUSH_BSE_CA_URL. The feed accepts a JSON array or an object with items and a same-origin next_url. Rows use stock, company_name, description, and ex_date, with optional security_code, face_value, action_id, supersedes_id, updated_at, and status. A feed can return an explicit null ex_date for an announced action.
+
 ## US markets
 
 Put the key in the project-root .env file, beside config.py. Replace the sample value with your Massive Stocks API key.

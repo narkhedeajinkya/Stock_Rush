@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import date, datetime, time
 from decimal import Decimal
 from time import sleep
@@ -15,6 +16,11 @@ from modules.data_processor import Instrument, price
 API_URL = "https://api.massive.com"
 TICKERS_PATH = "/v3/reference/tickers"
 GROUPED_PATH = "/v2/aggs/grouped/locale/us/market/stocks"
+
+
+class MassiveUnavailable(MarketDataError):
+    def __init__(self, message: str):
+        super().__init__("DATA_UNAVAILABLE", message)
 
 
 class MassiveProvider:
@@ -40,17 +46,19 @@ class MassiveProvider:
                     response = self.session.get(API_URL + path, params=params,
                                                 timeout=(5, 12), allow_redirects=False)
         except requests.RequestException as exc:
-            raise MarketDataError("DATA_UNAVAILABLE", "The Massive US market data API could not be reached.") from exc
+            raise MassiveUnavailable("The Massive US market data API could not be reached.") from exc
 
         if response.status_code == 401:
             raise MarketDataError("DATA_UNAVAILABLE", "Massive rejected the US market data API key.")
         if response.status_code == 429:
-            raise MarketDataError("DATA_UNAVAILABLE", "Massive rate-limited the request. Try again in one minute.")
+            raise MassiveUnavailable("Massive rate-limited the request. Try again in one minute.")
         if response.status_code == 403:
             detail = response.text.casefold()
             if session_day == self.now.date() and self.now.time() < time(20, 15) and "timeframe" in detail:
                 raise MarketDataError("EOD_DATA_PENDING", "Massive has not released today's final US bars to this plan.")
             raise MarketDataError("DATA_UNAVAILABLE", "Massive denied access. Check the API key and plan's date coverage.")
+        if response.status_code in {503, 504}:
+            raise MassiveUnavailable(f"Massive returned HTTP {response.status_code}.")
         if response.status_code != 200:
             raise MarketDataError("DATA_UNAVAILABLE", f"Massive returned HTTP {response.status_code}.")
         try:
@@ -88,50 +96,52 @@ class MassiveProvider:
                 closes[ticker] = close
         return closes
 
+    def reference_rows(self, path: str, params: dict) -> Iterator[dict]:
+        visited = set()
+        for _ in range(20):
+            response = self._get(path, params)
+            entries = response.get("results", [])
+            if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
+                raise MarketDataError("DATA_UNAVAILABLE", "Massive returned an invalid reference data page.")
+            yield from entries
+            if not response.get("next_url"):
+                return
+            cursor = reference_cursor(response["next_url"], path)
+            if cursor in visited or not entries:
+                break
+            visited.add(cursor)
+            params = {"cursor": cursor}
+        raise MarketDataError("DATA_UNAVAILABLE", "Massive reference data pagination did not finish.")
+
     def listings(self, day: date, market: str) -> dict[str, dict]:
         mic = US_MARKETS[market]
         params = {"market": "stocks", "exchange": mic, "type": "CS", "active": "true",
                   "date": day.isoformat(), "limit": 1000}
-        visited = set()
         listings = {}
-        for _ in range(20):
-            response = self._get(TICKERS_PATH, params)
-            entries = response.get("results", [])
-            if not isinstance(entries, list):
-                raise MarketDataError("DATA_UNAVAILABLE", "Massive returned an invalid listing page.")
-            for entry in entries:
-                if not isinstance(entry, dict):
-                    raise MarketDataError("DATA_UNAVAILABLE", "Massive returned an invalid listing record.")
-                ticker = entry.get("ticker")
-                if (not isinstance(ticker, str) or not ticker or entry.get("primary_exchange") != mic
-                        or entry.get("type") != "CS" or entry.get("currency_name") != "usd"
-                        or entry.get("active") is not True):
-                    continue
-                if ticker in listings and listings[ticker] != entry:
-                    raise MarketDataError("DATA_UNAVAILABLE", f"Massive returned conflicting listings for {ticker}.")
-                listings[ticker] = entry
-            if not response.get("next_url"):
-                if not listings:
-                    raise MarketDataError("DATA_UNAVAILABLE", f"Massive returned no {market} common-stock listings for {day}.")
-                return listings
-            cursor = listing_cursor(response["next_url"])
-            if cursor in visited:
-                break
-            visited.add(cursor)
-            params = {"cursor": cursor}
-        raise MarketDataError("DATA_UNAVAILABLE", f"Massive listing pagination did not finish for {market}.")
+        for entry in self.reference_rows(TICKERS_PATH, params):
+            ticker = entry.get("ticker")
+            if (not isinstance(ticker, str) or not ticker or entry.get("primary_exchange") != mic
+                    or entry.get("type") != "CS" or entry.get("currency_name") != "usd"
+                    or entry.get("active") is not True):
+                continue
+            if ticker in listings and listings[ticker] != entry:
+                raise MarketDataError("DATA_UNAVAILABLE", f"Massive returned conflicting listings for {ticker}.")
+            listings[ticker] = entry
+        if not listings:
+            raise MarketDataError("DATA_UNAVAILABLE", f"Massive returned no {market} common-stock listings for {day}.")
+        return listings
 
 
-def listing_cursor(next_url: str) -> str:
+def reference_cursor(next_url: str, path: str) -> str:
     try:
         link = urlsplit(next_url)
         values = parse_qs(link.query).get("cursor", [])
         if link.scheme == "https" and link.hostname in {"api.massive.com", "api.polygon.io"}:
-            if link.path == TICKERS_PATH and len(values) == 1:
+            if link.path == path and len(values) == 1:
                 return values[0]
     except (ValueError, AttributeError) as exc:
-        raise MarketDataError("DATA_UNAVAILABLE", "Massive returned an invalid listing continuation.") from exc
-    raise MarketDataError("DATA_UNAVAILABLE", "Massive returned an invalid listing continuation.")
+        raise MarketDataError("DATA_UNAVAILABLE", "Massive returned an invalid reference data continuation.") from exc
+    raise MarketDataError("DATA_UNAVAILABLE", "Massive returned an invalid reference data continuation.")
 
 
 def identity(listing: dict) -> str | None:

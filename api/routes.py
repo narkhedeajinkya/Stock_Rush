@@ -1,7 +1,15 @@
-from fastapi import FastAPI, Response
+from datetime import datetime
+
+from fastapi import FastAPI, HTTPException, Response
+
+from config import MARKETS, US_MARKETS, load_massive_api_key
+from helpers.trading_calendar import TradingCalendar
 
 from main import market_movers
-from models import MarketResponse
+from models import CorporateAction, MarketResponse
+from modules.corporate_actions import CorporateActionsError, US_CA_SCOPE, upcoming_actions
+from providers.corporate_actions import fetch_corporate_actions
+from providers.massive_corporate_actions import fetch_us_actions
 
 app = FastAPI(title="Stock Rush", version="1.0.0")
 HTTP_STATUS = {
@@ -25,3 +33,43 @@ def get_market_movers(market: str, date: str, response: Response) -> MarketRespo
     result = market_movers(market, date)
     response.status_code = HTTP_STATUS.get(result.status, 200)
     return result
+
+
+@app.get("/api/v1/corporate-actions", response_model=list[CorporateAction], responses={
+    400: {"description": "Unsupported exchange"},
+    502: {"description": "Exchange request or response failed"},
+    503: {"description": "Source temporarily unavailable or incomplete"},
+})
+def get_corporate_actions(market: str, response: Response) -> list[CorporateAction]:
+    market = market.strip().upper()
+    if market not in MARKETS:
+        raise HTTPException(400, f"Choose from {', '.join(MARKETS)} for corporate actions.")
+
+    market_timezone = TradingCalendar(market).timezone
+    now = datetime.now(market_timezone)
+    try:
+        if market in US_MARKETS:
+            report = fetch_us_actions(market, load_massive_api_key(), now)
+        else:
+            report = fetch_corporate_actions(market, now.date())
+        actions, ambiguous = upcoming_actions(report.records, now.date())
+    except CorporateActionsError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+    warnings = list(report.warnings)
+    if ambiguous:
+        warnings.append("Some calendar changes could not be matched to a unique announcement.")
+    if not actions and warnings:
+        details = " ".join(warnings + report.diagnostics)
+        raise HTTPException(503, f"No upcoming actions could be verified. {details}")
+    response.headers["X-CA-Source"] = report.source
+    response.headers["X-CA-Coverage"] = "partial" if warnings else "complete"
+    response.headers["X-CA-Fetched-At"] = datetime.now(market_timezone).isoformat(timespec="seconds")
+    if market in US_MARKETS:
+        response.headers["X-CA-Scope"] = US_CA_SCOPE
+    response.headers["Cache-Control"] = "no-store"
+    if warnings:
+        response.headers["X-CA-Warning"] = " ".join(warnings)
+    if report.diagnostics:
+        response.headers["X-CA-Diagnostics"] = " ".join(report.diagnostics)
+    return actions

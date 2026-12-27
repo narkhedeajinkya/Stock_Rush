@@ -17,6 +17,13 @@ class SessionRequest:
     previous_day: date
 
 
+class CorporateAction(BaseModel):
+    stock: str
+    company_name: str
+    CA: str
+    date: date | None
+
+
 class MarketRequest(BaseModel):
     market: str
     date: str
