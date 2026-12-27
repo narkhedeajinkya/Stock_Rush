@@ -12,7 +12,7 @@ from urllib3.util import Retry
 
 from helpers.trading_calendar import IST
 from modules.corporate_actions import (
-    ACTION, CorporateActionsError, PublishedAction, parse_ex_date, positive_number,
+    ACTION, RATIO, CorporateActionsError, PublishedAction, parse_ex_date, positive_number,
 )
 from modules.data_processor import NSE_EQUITY_SERIES
 
@@ -22,6 +22,11 @@ NSE_DISCLOSURES = f"{NSE}/api/corporate-announcements"
 BSE = "https://www.bseindia.com"
 BSE_CALENDAR = "https://api.bseindia.com/BseIndiaAPI/api/DefaultData/w"
 BSE_RSS = f"{BSE}/data/XML/CorpActionFeed.aspx"
+STOCK_EVENTS = "https://stocks.events"
+STOCK_EVENTS_UPCOMING = f"{STOCK_EVENTS}/data/upcoming.json"
+STOCK_EVENTS_ISSUERS = f"{STOCK_EVENTS}/data/entities/index.json"
+STOCK_EVENTS_KINDS = {"dividend", "bonus", "split", "consolidation"}
+DIVIDEND_VARIANTS = {"interim", "final", "special"}
 NSE_PAGE = f"{NSE}/companies-listing/corporate-filings-actions"
 BSE_PAGE = f"{BSE}/corporates/corporate_act"
 DISCLOSURE_DAYS = 30
@@ -31,6 +36,7 @@ CONDITIONAL = re.compile(r"\b(?:if declared|if approved|to consider|not (?:decla
 EX_DATE = re.compile(r"\bex[\s-]*date\s*(?:(?:is|of|as)\s+|[:=-]\s*)*(\d{1,2}-[A-Za-z]{3}-\d{4}|\d{4}-\d{2}-\d{2})",
                      re.IGNORECASE)
 RSS_TITLE = re.compile(r"(.+?)\s+\((\d+)\)\s*[-–]\s*ex\s*date\s*:\s*(.*)$", re.IGNORECASE)
+STOCK_EVENTS_FACE_VALUES = re.compile(r"FV\s+(\d+(?:\.\d+)?)\s+to\s+(\d+(?:\.\d+)?)", re.IGNORECASE)
 
 
 @dataclass
@@ -142,6 +148,13 @@ def page_url(url: str, href: str) -> str:
     raise CorporateActionsError(502, "Corporate-actions source returned an invalid continuation.")
 
 
+def json_document(session: requests.Session, url: str, params: dict, referer: str) -> object:
+    try:
+        return json.loads(download(session, url, params, referer))
+    except (ValueError, UnicodeError) as exc:
+        raise CorporateActionsError(502, "Corporate-actions source returned unreadable JSON.") from exc
+
+
 def json_rows(session: requests.Session, url: str, params: dict, referer: str) -> list[dict]:
     records: list[dict] = []
     visited = set()
@@ -152,10 +165,7 @@ def json_rows(session: requests.Session, url: str, params: dict, referer: str) -
         if request_id in visited:
             break
         visited.add(request_id)
-        try:
-            payload = json.loads(download(session, endpoint, query, referer))
-        except (ValueError, UnicodeError) as exc:
-            raise CorporateActionsError(502, "Corporate-actions source returned unreadable JSON.") from exc
+        payload = json_document(session, endpoint, query, referer)
         if isinstance(payload, list):
             rows, next_url, count = payload, None, None
         elif isinstance(payload, dict):
@@ -243,22 +253,115 @@ def bse_rss_rows(payload: bytes) -> list[PublishedAction]:
     return records
 
 
-def bse_report(session: requests.Session) -> ProviderReport:
+def stock_events_description(kind: str, subtype: str, detail: str, flags: list[str]) -> str:
+    if kind == "dividend":
+        variant = f"{subtype.title()} " if subtype in DIVIDEND_VARIANTS else ""
+        terms = "" if "fv_assumed_current" in flags else detail
+        return f"{variant}Dividend {terms}".strip()
+    if kind == "bonus":
+        ratio = RATIO.search(detail)
+        return f"Bonus {ratio[0]}" if ratio else "Bonus"
+    face_values = STOCK_EVENTS_FACE_VALUES.fullmatch(detail)
+    if face_values:
+        return f"Stock Split From Rs {face_values[1]} To Rs {face_values[2]}"
+    return "Stock Split"
+
+
+def stock_events_report(session: requests.Session, today: date) -> ProviderReport:
+    snapshot = json_document(session, STOCK_EVENTS_UPCOMING, {}, f"{STOCK_EVENTS}/data")
+    if not isinstance(snapshot, dict):
+        raise CorporateActionsError(502, "Stock Events returned an unexpected calendar format.")
+    events = snapshot.get("events")
+    if (not isinstance(events, list) or not all(isinstance(event, dict) for event in events)
+            or snapshot.get("count") != len(events)):
+        raise CorporateActionsError(502, "Stock Events returned an incomplete calendar.")
+    as_of = parse_ex_date(text(snapshot, "asOf"))
+    through = parse_ex_date(text(snapshot, "to"))
+    if as_of is None or through is None or not as_of <= today <= through:
+        raise CorporateActionsError(503, "The Stock Events calendar does not cover today.")
+
+    issuers = json_document(session, STOCK_EVENTS_ISSUERS, {}, f"{STOCK_EVENTS}/data")
+    if not isinstance(issuers, list):
+        raise CorporateActionsError(502, "Stock Events returned an unexpected issuer index.")
+    # The published index stores issuer ID, instrument ISINs, and the BSE scrip code on each row.
+    by_issuer = {}
+    for entry in issuers:
+        if not isinstance(entry, list) or len(entry) < 6:
+            raise CorporateActionsError(502, "Stock Events returned an invalid issuer index row.")
+        _slug, issuer_id, _name, _symbols, isins, code, *_metadata = entry
+        if isinstance(code, str) and len(code) == 6 and code.isascii() and code.isdigit():
+            if not isinstance(issuer_id, str) or not isinstance(isins, list):
+                raise CorporateActionsError(502, "Stock Events returned an invalid issuer mapping.")
+            by_issuer[issuer_id] = (code, isins)
+
+    actions = []
+    omitted = 0
+    for event in events:
+        kind = text(event, "t")
+        exchanges = event.get("ex_")
+        if (event.get("cl") != "equity" or kind not in STOCK_EVENTS_KINDS
+                or not isinstance(exchanges, list) or "BSE" not in exchanges):
+            continue
+        ex_date = parse_ex_date(text(event, "ex"))
+        if ex_date is not None and ex_date < today:
+            continue
+        subtype, detail = text(event, "st"), text(event, "d")
+        flags = event.get("fl", [])
+        if not isinstance(flags, list):
+            raise CorporateActionsError(502, "Stock Events returned invalid action flags.")
+        # An unspecified calendar dividend can be a record-date notice before approval.
+        if kind == "dividend" and not detail and subtype not in DIVIDEND_VARIANTS:
+            omitted += 1
+            continue
+        code, isins = by_issuer.get(text(event, "iss"), ("", []))
+        if not code or text(event, "inst") not in isins:
+            omitted += 1
+            continue
+        if "ex_from_record" in flags:
+            ex_date = None
+        action = calendar_row("BSE", {
+            "scrip_code": code, "company_name": text(event, "nm"),
+            "description": stock_events_description(kind, subtype, detail, flags),
+            "ex_date": ex_date.isoformat() if ex_date else None, "action_id": text(event, "id"),
+        })
+        if action is not None:
+            actions.append(action)
+    if not actions:
+        raise CorporateActionsError(503, "Stock Events supplied no verifiable upcoming BSE equity actions.")
+    warnings = [
+        f"Stock Events snapshot dated {as_of.isoformat()} covers published actions through "
+        f"{through.isoformat()}. Pending ex-date coverage is limited."
+    ]
+    if omitted:
+        warnings.append(f"{omitted} calendar entries lacked confirmed dividend terms or a verified BSE listing.")
+    return ProviderReport(actions, "Stock Events BSE-sourced calendar", warnings)
+
+
+def bse_report(session: requests.Session, today: date) -> ProviderReport:
     try:
         entries = json_rows(session, BSE_CALENDAR, {
             "Fdate": "", "Purposecode": "", "TDate": "", "ddlcategorys": "E",
             "ddlindustrys": "", "segment": "0", "strSearch": "D",
         }, BSE_PAGE)
+        rows = [action for entry in entries if (action := calendar_row("BSE", entry)) is not None]
+    except CorporateActionsError as error:
+        warning = f"BSE calendar unavailable. {error}"
+    else:
+        return ProviderReport(rows, "BSE corporate actions calendar", [
+            "BSE pending ex-date coverage is limited to entries published in the calendar."
+        ])
+
+    try:
+        report = stock_events_report(session, today)
     except CorporateActionsError as error:
         rss = bse_rss_rows(download(session, BSE_RSS, {}, f"{BSE}/rss-feed"))
         return ProviderReport(rss, "BSE corporate actions RSS", [
-            f"BSE calendar unavailable. {error} The public RSS feed covers recent updates only.",
-            "BSE pending ex-date coverage is incomplete.",
+            warning,
+            f"Stock Events fallback unavailable. {error}",
+            "The public BSE RSS feed covers recent updates only and has incomplete pending ex-date coverage.",
         ])
-    rows = [action for entry in entries if (action := calendar_row("BSE", entry)) is not None]
-    return ProviderReport(rows, "BSE corporate actions calendar", [
-        "BSE pending ex-date coverage is limited to entries published in the calendar."
-    ])
+    report.warnings.insert(0, warning)
+    return report
 
 
 def fetch_corporate_actions(market: str, today: date) -> ProviderReport:
@@ -275,4 +378,4 @@ def fetch_corporate_actions(market: str, today: date) -> ProviderReport:
             return ProviderReport(rows, f"{market} configured corporate actions feed")
         if market == "NSE":
             return nse_report(session, today)
-        return bse_report(session)
+        return bse_report(session, today)

@@ -13,7 +13,8 @@ from modules.corporate_actions import (
     CorporateActionsError, PublishedAction, action_parts, upcoming_actions,
 )
 from providers.corporate_actions import (
-    BSE_CALENDAR, BSE_RSS, ProviderReport, bse_report, calendar_row, json_rows, nse_disclosure,
+    BSE_CALENDAR, BSE_RSS, STOCK_EVENTS_ISSUERS, STOCK_EVENTS_UPCOMING,
+    ProviderReport, bse_report, calendar_row, json_rows, nse_disclosure,
 )
 
 TODAY = date(2026, 12, 27)
@@ -115,10 +116,57 @@ def test_pagination_follows_cursor_and_fails_on_incomplete_result(monkeypatch):
         json_rows(None, "https://feed.example/actions", {}, "https://feed.example")
 
 
+def test_bse_403_uses_online_calendar_with_verified_scrip_codes(monkeypatch):
+    base = {
+        "iss": "INE123A", "inst": "INE123A01012", "sym": "NSE-TICKER", "nm": "Acme Limited",
+        "cl": "equity", "ex_": ["BSE", "NSE"], "ex": FUTURE.isoformat(),
+    }
+    events = [
+        base | {"id": "1", "t": "split", "d": "FV 10 to 1"},
+        base | {"id": "2", "t": "dividend", "st": "interim", "d": "Rs 2 per share"},
+        base | {"id": "3", "t": "bonus", "d": "Bonus 3:2", "fl": ["ex_from_record"]},
+        base | {"id": "4", "t": "dividend", "st": "unspecified", "d": ""},
+        base | {"id": "5", "t": "bonus", "d": "1:1", "ex_": ["NSE"]},
+        base | {"id": "6", "t": "bonus", "d": "1:1", "cl": "debt"},
+        base | {"id": "7", "t": "split", "d": "FV 5 to 1", "ex": "2026-12-26"},
+        base | {"id": "8", "t": "split", "d": "FV 10 to 2", "inst": "INE123A01099"},
+    ]
+    calls = []
+
+    def download(session, url, params, referer):
+        calls.append(url)
+        if url == BSE_CALENDAR:
+            raise CorporateActionsError(502, "Corporate-actions source returned HTTP 403.")
+        if url == STOCK_EVENTS_UPCOMING:
+            return json.dumps({
+                "asOf": TODAY.isoformat(), "to": "2027-04-26", "count": len(events), "events": events,
+            }).encode()
+        assert url == STOCK_EVENTS_ISSUERS
+        return json.dumps([[
+            "NSE-TICKER", "INE123A", "Acme Limited", ["NSE-TICKER"], ["INE123A01012"], "500001",
+        ]]).encode()
+
+    monkeypatch.setattr("providers.corporate_actions.download", download)
+    report = bse_report(None, TODAY)
+    assert calls == [BSE_CALENDAR, STOCK_EVENTS_UPCOMING, STOCK_EVENTS_ISSUERS]
+    assert report.source == "Stock Events BSE-sourced calendar"
+    assert "HTTP 403" in report.warnings[0]
+    assert "2027-04-26" in report.warnings[1]
+    assert report.warnings[2].startswith("2 calendar entries")
+    actions, _ = upcoming_actions(report.records, TODAY)
+    assert [(item.stock, item.CA, item.date) for item in actions] == [
+        ("500001", "Dividend - Rs. 2 per share", FUTURE),
+        ("500001", "Stock Split - 1:10", FUTURE),
+        ("500001", "Bonus - 3:2", None),
+    ]
+
+
 def test_bse_rss_fallback_exposes_limitations(monkeypatch):
     def download(session, url, params, referer):
         if url == BSE_CALENDAR:
             raise CorporateActionsError(502, "Corporate-actions source returned HTTP 403.")
+        if url == STOCK_EVENTS_UPCOMING:
+            raise CorporateActionsError(503, "Fixture calendar unavailable.")
         assert url == BSE_RSS
         return b"""<rss version="2.0"><channel>
           <item><title>Acme Limited (500001) - EX Date : 08 Jan, 2027</title>
@@ -128,7 +176,7 @@ def test_bse_rss_fallback_exposes_limitations(monkeypatch):
         </channel></rss>"""
 
     monkeypatch.setattr("providers.corporate_actions.download", download)
-    report = bse_report(None)
+    report = bse_report(None, TODAY)
     assert report.source == "BSE corporate actions RSS"
     assert "HTTP 403" in report.warnings[0]
     assert report.records[0].stock == "500001"
