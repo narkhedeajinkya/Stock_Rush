@@ -27,6 +27,7 @@ INDIA_ALIASES = {
     "INFY": ("Infosys",), "LT": ("Larsen and Toubro", "L&T"), "RELIANCE": ("Reliance Industries", "Reliance"),
     "SBIN": ("State Bank of India", "SBI"), "TATAMOTORS": ("Tata Motors",), "TCS": ("TCS",),
     "WIPRO": ("Wipro",), "GROWW": ("Groww",), "TMPV": ("Tata Motors Passenger Vehicles",),
+    "DIXON": ("Dixon Tech",), "JKCEMENT": ("JK Cement",),
 }
 US_ALIASES = {
     "AMZN": ("Amazon",), "AAPL": ("Apple",), "MSFT": ("Microsoft",), "NVDA": ("Nvidia",),
@@ -48,11 +49,15 @@ class Feed:
 INDIA_FEEDS = (
     Feed("Mint Markets", "https://www.livemint.com/rss/markets", "livemint.com"),
     Feed("Business Standard Markets", "https://www.business-standard.com/rss/markets-106.rss", "business-standard.com"),
+    Feed("Economic Times Stocks", "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms", "economictimes.indiatimes.com"),
+    Feed("Moneycontrol Hindi Markets", "https://hindi.moneycontrol.com/news/rss/feeds/markets.xml", "hindi.moneycontrol.com"),
 )
 US_FEEDS = (
     Feed("CNBC Business", "https://www.cnbc.com/id/10001147/device/rss/rss.html", "cnbc.com"),
     Feed("CNBC Technology", "https://www.cnbc.com/id/19854910/device/rss/rss.html", "cnbc.com"),
     Feed("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories", "marketwatch.com"),
+    Feed("Bloomberg Markets", "https://feeds.bloomberg.com/markets/news.rss", "bloomberg.com"),
+    Feed("Bloomberg Technology", "https://feeds.bloomberg.com/technology/news.rss", "bloomberg.com"),
 )
 
 
