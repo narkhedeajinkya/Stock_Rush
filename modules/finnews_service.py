@@ -12,7 +12,8 @@ from models import MarketDataError
 from modules.finnews import (
     Alert, AlertEvent, Article, Evidence, SourceHealth, Update, assess, headline_key, utc_now,
 )
-from providers.finnews import DisclosureProvider, SOURCE_INFO
+from providers.finnews import DISCLOSURE_SOURCES, DisclosureProvider
+from providers.finnews_media import INDIA_FEEDS, US_FEEDS, RssPublisher
 from providers.finnews_press import PRESS_SOURCE, PublisherNewsProvider
 
 LOOKBACK = timedelta(days=7)
@@ -27,15 +28,27 @@ class MarketState:
     article_ids: dict[tuple[str, str, str], tuple[str, str]] = field(default_factory=dict)
     events: deque[AlertEvent] = field(default_factory=lambda: deque(maxlen=EVENT_LIMIT))
     sequence: int = 0
-    health: SourceHealth | None = None
-    press_health: SourceHealth | None = None
+    sources: list[SourceHealth] = field(default_factory=list)
     task: asyncio.Task | None = None
 
 
 class NewsMonitor:
     def __init__(self, provider=None, interval=90, clock=utc_now):
-        self.provider = provider or DisclosureProvider()
-        self.press_provider = PublisherNewsProvider() if provider is None and load_massive_api_key() else None
+        india = tuple((RssPublisher(feed), (feed.name, feed.url)) for feed in INDIA_FEEDS)
+        us = tuple((RssPublisher(feed), (feed.name, feed.url)) for feed in US_FEEDS)
+        if provider is None and load_massive_api_key():
+            us += ((PublisherNewsProvider(), PRESS_SOURCE),)
+        disclosures = DisclosureProvider()
+        self.providers = {
+            market: (
+                us if market in US_MARKETS else (*india, (disclosures, DISCLOSURE_SOURCES[market]))
+            )
+            for market in MARKETS
+        }
+        if provider is not None:
+            self.providers = {
+                market: ((provider, sources[0][1]),) for market, sources in self.providers.items()
+            }
         self.interval = interval
         self.clock = clock
         self.stream_id = uuid4().hex
@@ -67,13 +80,12 @@ class NewsMonitor:
         state = self.markets[market]
         now = self.clock()
         self.expire(state, now)
-        checks = [self.collect(self.provider, SOURCE_INFO[market], market, now, state.health)]
-        if market in US_MARKETS and self.press_provider:
-            checks.append(self.collect(self.press_provider, PRESS_SOURCE, market, now, state.press_health))
-        results = await asyncio.gather(*checks)
-        state.health = results[0][0]
-        if len(results) > 1:
-            state.press_health = results[1][0]
+        previous = {report.source: report for report in state.sources}
+        results = await asyncio.gather(*(
+            self.collect(provider, info, market, now, previous.get(info[0]))
+            for provider, info in self.providers[market]
+        ))
+        state.sources = [health for health, _ in results]
         articles = (article for _, batch in results for article in batch)
         for article in sorted(articles, key=lambda row: row.published_at):
             if now - LOOKBACK <= article.published_at <= now + timedelta(minutes=10):
@@ -98,7 +110,7 @@ class NewsMonitor:
             delayed = batch.newest is not None and now - batch.newest > timedelta(days=3)
             details = []
             if delayed:
-                details.append("Latest disclosure is more than three days old.")
+                details.append("Latest item is more than three days old.")
             if batch.unresolved:
                 details.append(f"{batch.unresolved} entries lacked an unambiguous company mapping.")
             if batch.invalid:
@@ -134,8 +146,8 @@ class NewsMonitor:
     def ingest(self, state: MarketState, market: str, article: Article, now: datetime):
         for company in article.companies:
             alert = assess(article, company, market, now)
-            # Routine disclosures stay out of the feed unless their subjects identify a material category.
-            if alert.category == "OTHER" and alert.event_status not in REVISION_STATUSES:
+            # Routine exchange notices lack the company-news context of publisher headlines.
+            if article.official and alert.category == "OTHER" and alert.event_status not in REVISION_STATUSES:
                 continue
             article_key = (article.source, article.article_id, company.symbol)
             signature = f"{alert.published_at.isoformat()}\0{alert.headline}\0{alert.summary}"
@@ -207,7 +219,6 @@ class NewsMonitor:
                 return alert
             # Filings from a single wire are duplicates only when the detailed text also agrees.
             if (current == headline and candidate.summary and alert.summary
-                    and headline_key(candidate.summary) == headline_key(alert.summary)
-                    and alert.source != "SEC EDGAR 8-K"):
+                    and headline_key(candidate.summary) == headline_key(alert.summary)):
                 return alert
         return None

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import gzip
 import json
 
 import pytest
@@ -8,10 +9,8 @@ import requests
 from api.routes import app
 from modules.finnews import Article, Company, assess, canonical_url, priority_for
 from modules.finnews_service import NewsMonitor
-from providers.finnews import (
-    SEC_FEED, SEC_REGISTRY, DisclosureProvider, EdgarAccessError, EdgarFeed, NewsBatch, fetch_bytes,
-    india_articles, sec_articles,
-)
+from providers.finnews import NewsBatch, india_articles
+from providers.finnews_media import Feed, bse_listing_rows, company_lookup, match_headline, rss_articles
 from providers.finnews_press import PublisherNewsProvider
 
 NOW = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
@@ -48,121 +47,6 @@ def test_normalization_and_exchange_resolution():
         canonical_url("http://example.com/")
     with pytest.raises(ValueError):
         india_articles(b"<!DOCTYPE rss><rss/>", "NSE", NOW, {})
-
-
-def test_edgar_contact_reads_dotenv_and_process_override(monkeypatch, tmp_path):
-    from config import load_sec_user_agent
-
-    monkeypatch.setattr("config.__file__", str(tmp_path / "config.py"))
-    monkeypatch.delenv("FINNEWS_SEC_USER_AGENT", raising=False)
-    monkeypatch.delenv("FINNEWS_SEC_CONTACT", raising=False)
-    (tmp_path / ".env").write_text("FINNEWS_SEC_CONTACT=filings@example.com\n", encoding="utf-8")
-    assert load_sec_user_agent() == "Stock Rush FinNEWS filings@example.com"
-
-    monkeypatch.setenv("FINNEWS_SEC_USER_AGENT", "Example Monitor <sec@example.org>")
-    assert load_sec_user_agent() == "Example Monitor <sec@example.org>"
-    monkeypatch.setenv("FINNEWS_SEC_USER_AGENT", "Example Monitor https://example.org")
-    assert load_sec_user_agent() is None
-
-
-def test_edgar_shares_requests_and_keeps_market_mapping(monkeypatch):
-    fixture = b"""<feed xmlns="http://www.w3.org/2005/Atom">
-    <entry><title>8-K - Example (0000123456) (Filer)</title>
-    <link href="https://www.sec.gov/Archives/filing.htm"/>
-    <id>example-1</id><updated>2026-12-30T06:30:00-05:00</updated>
-    <summary>Item 2.02: Results of Operations and Financial Condition</summary></entry></feed>"""
-    registry = json.dumps({
-        "fields": ["cik", "name", "ticker", "exchange"],
-        "data": [[123456, "Example Limited", "DEMO", "NYSE"]],
-    }).encode()
-    calls = []
-
-    def get(url, *, sec_agent):
-        calls.append((url, sec_agent))
-        return {SEC_REGISTRY: registry, SEC_FEED: fixture}[url]
-
-    monkeypatch.setattr("providers.finnews.fetch_bytes", get)
-    monkeypatch.setattr("providers.finnews.load_sec_user_agent", lambda: "Example Monitor sec@example.com")
-    provider = DisclosureProvider()
-    since = NOW - timedelta(days=1)
-    row, = provider.fetch("NYSE", since, NOW).articles
-    assert row.companies == (ISSUER,)
-    assert row.official
-    assert not provider.fetch("NASDAQ", since, NOW).articles
-    assert calls == [(SEC_REGISTRY, "Example Monitor sec@example.com"), (SEC_FEED, "Example Monitor sec@example.com")]
-
-
-def test_edgar_honors_retry_after_and_allows_a_corrected_declaration(monkeypatch):
-    calls = []
-    agent = ["Example Monitor sec@example.com"]
-
-    def get(url, *, sec_agent):
-        calls.append(sec_agent)
-        raise EdgarAccessError("SEC rate-limited EDGAR access. HTTP 403.", "600")
-
-    monkeypatch.setattr("providers.finnews.fetch_bytes", get)
-    monkeypatch.setattr("providers.finnews.load_sec_user_agent", lambda: agent[0])
-    feed = EdgarFeed()
-    with pytest.raises(EdgarAccessError, match="HTTP 403"):
-        feed.read(NOW)
-    with pytest.raises(EdgarAccessError, match="12:10 UTC"):
-        feed.read(NOW + timedelta(minutes=6))
-    assert len(calls) == 1
-
-    agent[0] = "Example Monitor corrected@example.com"
-    with pytest.raises(EdgarAccessError, match="HTTP 403"):
-        feed.read(NOW + timedelta(minutes=6))
-    assert calls[-1] == agent[0]
-    assert len(calls) == 2
-
-
-def test_edgar_reports_undeclared_tool_and_disables_redirects(monkeypatch):
-    class BlockedResponse:
-        status_code = 403
-        headers = {}
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return None
-
-        def iter_content(self, _):
-            yield b"<title>Your Request Originates from an Undeclared Automated Tool</title>"
-
-    def get(url, **options):
-        assert url == SEC_FEED
-        assert options["headers"]["User-Agent"] == "Example Monitor sec@example.com"
-        assert options["allow_redirects"] is False
-        return BlockedResponse()
-
-    monkeypatch.setattr("providers.finnews.requests.get", get)
-    with pytest.raises(EdgarAccessError, match="rejected the EDGAR contact declaration"):
-        fetch_bytes(SEC_FEED, sec_agent="Example Monitor sec@example.com")
-
-
-def test_missing_edgar_contact_does_not_request_sec(monkeypatch):
-    monkeypatch.setattr("providers.finnews.load_sec_user_agent", lambda: None)
-
-    def unexpected(*_, **__):
-        pytest.fail("EDGAR request made without a contact")
-
-    monkeypatch.setattr("providers.finnews.fetch_bytes", unexpected)
-    with pytest.raises(EdgarAccessError, match="FINNEWS_SEC_CONTACT"):
-        EdgarFeed().read(NOW)
-
-
-def test_sec_uses_explicit_exchange_registration():
-    feed = b"""<feed xmlns="http://www.w3.org/2005/Atom">
-    <entry><title>8-K - Example (0000123456) (Filer)</title>
-    <link href="https://www.sec.gov/Archives/filing.htm"/>
-    <id>example-1</id><updated>2026-12-30T06:30:00-05:00</updated>
-    <summary>Item 2.02: Results of Operations and Financial Condition</summary></entry></feed>"""
-    registry = {(123456, "NYSE"): (ISSUER,)}
-    row, = sec_articles(feed, "NYSE", NOW, registry).articles
-    assert row.companies == (ISSUER,)
-    assert "Results of Operations" in row.headline
-    assert not sec_articles(feed, "NASDAQ", NOW, registry).articles
 
 
 @pytest.mark.parametrize(("score", "expected"), [
@@ -290,6 +174,48 @@ def test_disputed_updates_keep_original_alert_id():
     assert len(alert.evidence) == 2
 
 
+@pytest.mark.parametrize(("market", "symbol"), [("NSE", "DEMO"), ("BSE", "500001"), ("NYSE", "DEMO"), ("NASDAQ", "DEMO")])
+def test_private_rss_maps_exchange_and_retains_headline_only(market, symbol):
+    company = Company(symbol=symbol, name="Example Limited")
+    directory = company_lookup([("DEMO", company)], market)
+    body = b"""<rss><channel>
+    <item><title>Example shares jump after contract award</title>
+    <link>https://www.publisher.example/story?utm_source=rss</link>
+    <pubDate>Wed, 30 Dec 2026 11:00:00 GMT</pubDate><description>Publisher article prose</description></item>
+    <item><title>Example wins contract</title><link>https://other.example/article</link>
+    <pubDate>Wed, 30 Dec 2026 11:00:00 GMT</pubDate></item>
+    </channel></rss>"""
+    feed = Feed("Example Publisher", "https://publisher.example/feed", "publisher.example")
+    batch = rss_articles(body, feed, market, NOW - timedelta(days=1), NOW, directory)
+    article, = batch.articles
+    assert article.companies == (company,)
+    assert article.url == "https://www.publisher.example/story"
+    assert article.summary is None
+    assert not article.official
+    assert assess(article, company, market, NOW).verification_status == "UNVERIFIED"
+    assert batch.invalid == 1
+
+
+def test_market_index_names_and_other_exchange_tags_do_not_map_to_a_company():
+    dow = Company(symbol="DOW", name="Dow Inc.")
+    nasdaq = Company(symbol="NDAQ", name="Nasdaq, Inc.")
+    directory = company_lookup([("DOW", dow), ("NDAQ", nasdaq)], "NYSE")
+
+    assert not match_headline("Dow and S&P 500 fall while Nasdaq rises", "NYSE", directory)[0]
+    assert not match_headline("Nasdaq: DOW is tagged by another exchange", "NYSE", directory)[0]
+    assert match_headline("Dow Inc. expands capacity", "NYSE", directory)[0] == (dow,)
+    assert match_headline("(NYSE: DOW) expands capacity", "NYSE", directory)[0] == (dow,)
+
+
+def test_bse_media_directory_uses_only_equity_scrip_codes():
+    row = {"segment": "BSE_EQ", "exchange": "BSE", "isin": "INE123A01010", "exchange_token": "500001",
+           "name": "Example Ltd", "trading_symbol": "DEMO"}
+    body = gzip.compress(json.dumps([row, row | {"segment": "BSE_FO"},
+                                    row | {"isin": "INF123A01010", "exchange_token": "500003"}]).encode())
+    entries = list(bse_listing_rows(body))
+    assert entries == [("DEMO", Company(symbol="500001", name="Example Ltd"))]
+
+
 @pytest.mark.parametrize("market", ["NSE", "BSE", "NYSE", "NASDAQ"])
 def test_unavailable_source_is_reported(market):
     import asyncio
@@ -300,5 +226,6 @@ def test_unavailable_source_is_reported(market):
 
     monitor = NewsMonitor(provider=Outage(), clock=lambda: NOW)
     assert asyncio.run(monitor.refresh(market)) is False
-    assert monitor.markets[market].health.status == "UNAVAILABLE"
-    assert monitor.markets[market].health.last_success is None
+    health, = monitor.markets[market].sources
+    assert health.status == "UNAVAILABLE"
+    assert health.last_success is None

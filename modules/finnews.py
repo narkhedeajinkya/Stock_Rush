@@ -17,8 +17,9 @@ CATEGORIES = {
     "MANAGEMENT": (70, r"\b(ceo|cfo)\b|chief executive|chief financial|departure of directors|director.{0,24}resign|key managerial"),
     "SHAREHOLDING": (62, r"insider trading|shareholding|bulk deal|block deal|promoter stake|beneficial ownership"),
     "CORPORATE_ACTION": (65, r"dividend|bonus issue|buyback|stock split|rights issue|rights offering"),
-    "BUSINESS_DEVELOPMENT": (72, r"order win|award of order|partnership|product launch|capacity expansion|material definitive agreement|contract award"),
+    "BUSINESS_DEVELOPMENT": (72, r"order win|award of order|bags? .{0,50}\borders?\b|pact with|partnership|product launch|capacity expansion|material definitive agreement|contract award"),
     "INDUSTRY": (62, r"supply shortage|commodity price|sector policy"),
+    "MARKET_MOVEMENT": (55, r"share price|lower circuit|upper circuit|stock (?:jumps|falls|spikes|slides)|shares (?:jump|fall|rise|slide)"),
 }
 POSITIVE = re.compile(r"\b(?:raises? guidance|raises? outlook|beats? estimates|record profit|contract award|wins? (?:a |the )?contract)\b", re.I)
 NEGATIVE = re.compile(r"\b(?:cuts? guidance|cuts? outlook|misses? estimates|profit warning|bankruptcy|insolvency|debt default|credit rating downgrade)\b", re.I)

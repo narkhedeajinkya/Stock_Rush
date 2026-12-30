@@ -10,7 +10,7 @@ from config import MARKETS, US_MARKETS
 from helpers.trading_calendar import ET, IST
 from modules.finnews import CATEGORIES, PRIORITIES, Alert, AlertPage
 from modules.finnews_service import NewsMonitor
-from providers.finnews import SOURCE_INFO
+
 
 router = APIRouter()
 
@@ -42,8 +42,11 @@ async def finnews_lifespan(app: FastAPI):
 
 
 @router.get("/api/v1/markets")
-async def markets():
-    return {"markets": [{"market": market, "source": SOURCE_INFO[market][0]} for market in MARKETS]}
+async def markets(request: Request):
+    return {"markets": [
+        {"market": market, "source": providers[0][1][0], "sources": [info[0] for _, info in providers]}
+        for market, providers in request.app.state.finnews.providers.items()
+    ]}
 
 
 @router.post("/api/v1/monitoring", response_model=MonitoringResponse, status_code=202)
@@ -63,7 +66,7 @@ async def health():
 async def source_health(request: Request):
     markets_status = []
     for market, state in request.app.state.finnews.markets.items():
-        reports = [report for report in (state.health, state.press_health) if report]
+        reports = state.sources
         statuses = {report.status for report in reports}
         status = "PARTIAL" if "UNAVAILABLE" in statuses and len(statuses) > 1 else (
             "UNAVAILABLE" if "UNAVAILABLE" in statuses else "OK" if "OK" in statuses
@@ -112,7 +115,7 @@ async def alerts(
         rows.append(alert)
     rows.sort(key=lambda row: (PRIORITIES.index(row.priority), row.updated_at, row.published_at), reverse=True)
     end = offset + limit
-    sources = [report for report in (state.health, state.press_health) if report]
+    sources = state.sources
     return AlertPage(
         market=market, alerts=rows[offset:end], total=len(rows),
         high_impact=sum(row.priority in {"HIGH", "CRITICAL"} for row in rows),
