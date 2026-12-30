@@ -4,7 +4,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
-from modules.ipos import IPO_MARKETS, IPO_STAGES
+from config import US_MARKETS
+from modules.ipos import IPO_MARKETS
 
 STAGE_LABELS = {
     "UPCOMING": "Upcoming",
@@ -18,6 +19,7 @@ STAGE_LABELS = {
 
 def show_ipos(api_url):
     market = st.selectbox("IPO exchange", IPO_MARKETS)
+    is_us = market in US_MARKETS
     key = f"ipo_result_{market}"
     if st.button("Load IPOs", type="primary"):
         with st.spinner(f"Loading {market} IPOs…"):
@@ -33,28 +35,47 @@ def show_ipos(api_url):
         return
 
     if result["coverage"] == "unavailable":
-        st.error("IPO sources are currently unavailable.")
+        st.error(next(iter(result["warnings"]), "IPO sources are currently unavailable."))
     else:
         st.subheader(f'{market} · {result["total_ipos"]:,} IPOs')
         if result["coverage"] == "partial":
             st.warning("Partial coverage. An empty stage may reflect gaps in the available data.")
-        selection = st.selectbox("IPO stage", ["All stages", *STAGE_LABELS.values()])
+        stages = {"UPCOMING": "Upcoming"} if is_us else STAGE_LABELS
+        selection = "All stages"
+        if not is_us:
+            selection = st.selectbox("IPO stage", ["All stages", *stages.values()])
         records = []
-        for stage in STAGE_LABELS:
-            if selection not in ("All stages", STAGE_LABELS[stage]):
+        for stage, label in stages.items():
+            if selection not in ("All stages", label):
                 continue
             for ipo in result["ipos"][stage]:
                 band = ipo.get("price_band")
+                price = f'{band["min"]:g}–{band["max"]:g}' if band else None
+                if is_us:
+                    records.append({
+                        "Company": ipo["company"],
+                        "Ticker": ipo.get("symbol"),
+                        "Exchange": market,
+                        "Security": ipo.get("security_type"),
+                        "Announced": ipo.get("announced_date"),
+                        "Expected listing": ipo.get("listing_date"),
+                        "Price range": price,
+                        "Final offer price": ipo.get("final_offer_price"),
+                        "Offer size": ipo.get("issue_size"),
+                        "Currency": ipo.get("currency"),
+                        "Max shares offered": ipo.get("max_shares_offered"),
+                    })
+                    continue
                 records.append({
                     "Company": ipo["company"],
-                    "Stage": STAGE_LABELS[stage],
+                    "Stage": label,
                     "Board": ipo.get("type"),
                     "Exchange": ", ".join(ipo["exchanges"]),
                     "Opens": ipo.get("opening_date"),
                     "Closes": ipo.get("closing_date"),
                     "Allotment": ipo.get("allotment_date"),
                     "Listing": ipo.get("listing_date"),
-                    "Price (₹)": f'{band["min"]:g}–{band["max"]:g}' if band else None,
+                    "Price (₹)": price,
                     "Lot size": ipo.get("lot_size"),
                     "Minimum (₹)": ipo.get("minimum_investment"),
                     "Issue size (₹ crore)": ipo.get("issue_size_cr"),

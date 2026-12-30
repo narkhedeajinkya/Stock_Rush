@@ -115,7 +115,7 @@ def test_api_distinguishes_empty_sources_from_failure_and_validates_market(monke
 
     monkeypatch.setattr("api.routes.upcoming_ipos", invoke)
     client = TestClient(app)
-    assert client.get("/api/v1/ipos", params={"market": "NYSE"}).status_code == 400
+    assert client.get("/api/v1/ipos", params={"market": "LSE"}).status_code == 400
     assert client.get("/api/v1/ipos").status_code == 400
 
     no_results = client.get("/api/v1/ipos", params={"market": "NSE"})

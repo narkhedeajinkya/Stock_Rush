@@ -6,7 +6,9 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-IPO_MARKETS = ("NSE", "BSE")
+from config import MARKETS
+
+IPO_MARKETS = MARKETS
 IST = ZoneInfo("Asia/Kolkata")
 StagedStatus = Literal["FILED", "APPROVED", "UPCOMING", "OPEN", "CLOSED", "ALLOTTED"]
 IPO_STAGES = ("FILED", "APPROVED", "UPCOMING", "OPEN", "CLOSED", "ALLOTTED")
@@ -33,11 +35,18 @@ class IPO(BaseModel):
     symbol: str | None = None
     isin: str | None = None
     filing_date: date | None = None
+    announced_date: date | None = None
     opening_date: date | None = None
     closing_date: date | None = None
     allotment_date: date | None = None
     listing_date: date | None = None
+    listing_date_estimated: bool | None = None
     price_band: PriceBand | None = None
+    currency: str | None = "INR"
+    final_offer_price: float | None = None
+    issue_size: float | None = None
+    max_shares_offered: int | None = None
+    security_type: str | None = None
     lot_size: int | None = None
     minimum_quantity: int | None = None
     minimum_investment: float | None = None

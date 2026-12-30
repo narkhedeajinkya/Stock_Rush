@@ -4,10 +4,13 @@ from urllib.parse import urlparse
 
 import httpx
 
+from config import US_MARKETS
+from helpers.trading_calendar import ET
 from modules.ipos import FILING_DAYS, IPO_MARKETS, IST, RECENT_DAYS, IPOResponse, IPOSource, group_issues
 from providers.ipo_sources import (
     GURU, NSE, bse_calendar, guru_allotment, guru_detail, guru_drafts, guru_schedule, nse_calendar, nse_offerdocs,
 )
+from providers.massive_ipos import us_upcoming_ipos
 
 USER_AGENT = "Mozilla/5.0 (compatible; StockRush/1.0)"
 NSE_CALENDAR = f"{NSE}/market-data/all-upcoming-issues-ipo"
@@ -129,11 +132,14 @@ def enrich_details(client, executor, groups, today, warnings):
 
 def upcoming_ipos(market: str, *, now: datetime | None = None, transport=None) -> IPOResponse:
     market = market.strip().upper()
-    now = (now or datetime.now(IST)).astimezone(IST)
+    timezone = ET if market in US_MARKETS else IST
+    now = (now or datetime.now(timezone)).astimezone(timezone)
+    if market in US_MARKETS:
+        return us_upcoming_ipos(market, now)
     if market not in IPO_MARKETS:
         return IPOResponse(
             market=market, coverage="unsupported", fetched_at=now,
-            warnings=["IPO coverage is available for NSE and BSE."],
+            warnings=[f"IPO coverage is available for {', '.join(IPO_MARKETS)}."],
         )
 
     exchange_sources = NSE_SOURCES if market == "NSE" else BSE_SOURCES

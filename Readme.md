@@ -52,15 +52,17 @@ A licensed HTTPS JSON feed can be configured in the API process environment with
 
 ## IPO tracker
 
-In the dashboard, open **IPOs**, select NSE or BSE, then click **Load IPOs**. The tracker fetches live public data on demand without an API key or local input files.
+In the dashboard, open **IPOs**, select NSE, BSE, NYSE, or NASDAQ, then click **Load IPOs**. The tracker fetches data on demand. NSE and BSE use public sources, and the U.S. exchanges use the existing Massive API key from .env.
 
 ~~~powershell
 Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/ipos?market=BSE'
 ~~~
 
-The response groups Mainboard and SME issues by lifecycle stage and reports source coverage. Unsupported markets return HTTP 400. If every source is unavailable, the API returns HTTP 503. Dates use India Standard Time, and issue sizes are in INR crore. Published exchange labels are required for supplementary records, and unknown application terms are left empty.
+The response groups issues by lifecycle stage and reports source coverage. NSE and BSE include Mainboard and SME issues. Unsupported markets return HTTP 400. If every source is unavailable, the API returns HTTP 503. Dates use India Standard Time, and issue sizes are in INR crore. Published exchange labels are required for supplementary records, and unknown application terms are left empty.
 
 The tracker includes dated filings from the previous year and unlisted closed offers from the past 14 days. NSE uses exchange calendars and offer documents. The IPO Guru calendars and SME pipeline provide supplementary coverage for NSE and BSE. BSE Mainboard filings and independent SEBI review are outside current coverage.
+
+For NYSE and NASDAQ, the tracker shows pending IPOs with a published primary exchange, including those still waiting for a listing date. The response reports estimated listing dates, offer prices, and `issue_size` in the reported `currency` when available. Completed, postponed, withdrawn, and rumored offerings are outside this view. [Massive IPO data](https://massive.com/docs/rest/stocks/corporate-actions/ipos)
 
 ## US markets
 
