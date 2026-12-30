@@ -18,8 +18,7 @@ def local_archive_directory() -> Path | None:
     return Path(directory) if directory else None
 
 
-def load_massive_api_key() -> str | None:
-    names = ("MASSIVE_API_KEY", "POLYGON_API_KEY")
+def _project_secret(*names: str) -> str | None:
     for name in names:
         value = os.getenv(name, "").strip()
         if value:
@@ -32,6 +31,14 @@ def load_massive_api_key() -> str | None:
         if value:
             return value
     return None
+
+
+def load_massive_api_key() -> str | None:
+    return _project_secret("MASSIVE_API_KEY", "POLYGON_API_KEY")
+
+
+def load_dashboard_access_key() -> str | None:
+    return _project_secret("STOCK_RUSH_ACCESS_KEY")
 
 
 @dataclass(frozen=True)

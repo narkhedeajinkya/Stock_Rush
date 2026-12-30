@@ -1,12 +1,10 @@
 import json
 from datetime import date, datetime
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 import requests
 from fastapi.testclient import TestClient
-from streamlit.testing.v1 import AppTest
 
 from api.routes import app
 from modules.corporate_actions import (
@@ -211,7 +209,7 @@ def test_api_handles_empty_coverage(monkeypatch):
         assert response.status_code == 503 and "RSS only." in response.json()["detail"]
 
 
-def test_dashboard_displays_actions_and_coverage(monkeypatch):
+def test_dashboard_displays_actions_and_coverage(monkeypatch, signed_in_dashboard):
     monkeypatch.setattr("api.routes.fetch_corporate_actions", lambda *args: ProviderReport(
         [published("Interim Dividend - Rs 5", None)], "Fixture provider",
         warnings=["Actions awaiting an ex-date may be missing."],
@@ -231,8 +229,7 @@ def test_dashboard_displays_actions_and_coverage(monkeypatch):
             return response
 
         monkeypatch.setattr("requests.get", get)
-        path = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
-        dashboard = AppTest.from_file(str(path)).run()
+        dashboard = signed_in_dashboard()
         next(button for button in dashboard.button if button.label == "Refresh actions").click().run()
         assert not dashboard.exception
         assert [metric.value for metric in dashboard.metric] == ["1", "0", "0"]

@@ -7,6 +7,7 @@ import requests
 import streamlit as st
 
 from config import MARKETS, US_MARKETS
+from dashboard.access import require_access_key
 from dashboard.corporate_actions import show_corporate_actions
 from dashboard.finnews_view import show_finnews
 from dashboard.ipo_view import show_ipos
@@ -113,6 +114,9 @@ def show_market_movers():
 def app():
     st.set_page_config(page_title="Stock Rush", layout="wide")
     st.title("Stock Rush")
+    require_access_key()
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        st.button("Sign out", on_click=st.session_state.clear)
     movers, actions, ipos, news = st.tabs(["Market movers", "Corporate actions", "IPOs", "FinNEWS"])
     with movers:
         show_market_movers()

@@ -1,12 +1,10 @@
 import json
 from datetime import datetime, timedelta
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 import requests
 from fastapi.testclient import TestClient
-from streamlit.testing.v1 import AppTest
 
 from api.routes import app
 from config import US_MARKETS
@@ -24,7 +22,7 @@ def reply(payload):
 
 
 @pytest.mark.parametrize("market", ["NYSE", "NASDAQ"])
-def test_us_corporate_actions_use_exchange_listings_and_dated_bulk_feeds(monkeypatch, market):
+def test_us_corporate_actions_use_exchange_listings_and_dated_bulk_feeds(monkeypatch, market, signed_in_dashboard):
     monkeypatch.setattr("api.routes.load_massive_api_key", lambda: "fixture-key")
     mic = US_MARKETS[market]
     other_mic = next(value for value in US_MARKETS.values() if value != mic)
@@ -104,8 +102,7 @@ def test_us_corporate_actions_use_exchange_listings_and_dated_bulk_feeds(monkeyp
                 return result
 
             monkeypatch.setattr("requests.get", dashboard_request)
-            file = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
-            dashboard = AppTest.from_file(str(file)).run()
+            dashboard = signed_in_dashboard()
             dashboard.selectbox(key="ca_market").select(market).run()
             next(button for button in dashboard.button if button.label == "Refresh actions").click().run()
             assert not dashboard.exception
