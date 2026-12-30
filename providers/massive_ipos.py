@@ -8,6 +8,7 @@ from models import MarketDataError
 from modules.ipos import IPO, IPOResponse, IPOSource, PriceBand
 from providers.ipo_sources import clean, parsed_date
 from providers.massive_provider import API_URL, MassiveProvider
+from providers.us_listing_calendar import add_expected_dates
 
 IPO_PATH = "/vX/reference/ipos"
 SOURCE = "Massive US IPOs"
@@ -43,6 +44,7 @@ def pending_ipo(row, market):
         announced_date=parsed_date(row.get("announced_date")),
         listing_date=listing,
         listing_date_estimated=True if listing else None,
+        listing_date_source=SOURCE if listing else None,
         price_band=band,
         final_offer_price=positive_number(row.get("final_issue_price")),
         currency=currency if len(currency) == 3 and currency.isascii() and currency.isalpha() else None,
@@ -95,8 +97,10 @@ def us_upcoming_ipos(market: str, now: datetime) -> IPOResponse:
     else:
         source.status = "ok"
 
+    offers = [ipo for _, ipo in by_ticker.values()]
+    add_expected_dates(result, offers)
     result.ipos["UPCOMING"] = sorted(
-        (ipo for _, ipo in by_ticker.values()),
+        offers,
         key=lambda ipo: (ipo.listing_date or date.max, -(ipo.announced_date or date.min).toordinal(), ipo.symbol),
     )
     result.total_ipos = len(result.ipos["UPCOMING"])

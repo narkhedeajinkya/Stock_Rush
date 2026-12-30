@@ -41,6 +41,7 @@ class IPO(BaseModel):
     allotment_date: date | None = None
     listing_date: date | None = None
     listing_date_estimated: bool | None = None
+    listing_date_source: str | None = None
     price_band: PriceBand | None = None
     currency: str | None = "INR"
     final_offer_price: float | None = None

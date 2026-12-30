@@ -59,6 +59,7 @@ def show_ipos(api_url):
                         "Security": ipo.get("security_type"),
                         "Announced": ipo.get("announced_date"),
                         "Expected listing": ipo.get("listing_date"),
+                        "Listing date source": ipo.get("listing_date_source"),
                         "Price range": price,
                         "Final offer price": ipo.get("final_offer_price"),
                         "Offer size": ipo.get("issue_size"),

@@ -62,7 +62,7 @@ The response groups issues by lifecycle stage and reports source coverage. NSE a
 
 The tracker includes dated filings from the previous year and unlisted closed offers from the past 14 days. NSE uses exchange calendars and offer documents. The IPO Guru calendars and SME pipeline provide supplementary coverage for NSE and BSE. BSE Mainboard filings and independent SEBI review are outside current coverage.
 
-For NYSE and NASDAQ, the tracker shows pending IPOs with a published primary exchange, including those still waiting for a listing date. The response reports estimated listing dates, offer prices, and `issue_size` in the reported `currency` when available. Completed, postponed, withdrawn, and rumored offerings are outside this view. [Massive IPO data](https://massive.com/docs/rest/stocks/corporate-actions/ipos)
+For NYSE and NASDAQ, the tracker shows pending IPOs with a published primary exchange, including those still waiting for a listing date. The response reports estimated listing dates, offer prices, and `issue_size` in the reported `currency` when available. The free Is It Public calendar fills missing expected listing dates when the ticker, exchange, and issuer match. The dashboard names the date source and leaves the date blank when there is no match. Completed, postponed, withdrawn, and rumored offerings are outside this view. [Is It Public IPO calendar](https://www.isitpublic.com/ipo-calendar/) · [Massive IPO data](https://massive.com/docs/rest/stocks/corporate-actions/ipos)
 
 ## US markets
 
