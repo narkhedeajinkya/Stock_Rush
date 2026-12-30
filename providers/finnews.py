@@ -5,15 +5,17 @@ from email.utils import parsedate_to_datetime
 from functools import lru_cache
 import io
 import json
-import os
 import re
+from threading import Lock
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 import requests
 from bs4 import BeautifulSoup
 
+from config import load_sec_user_agent
 from helpers.trading_calendar import IST
+from models import MarketDataError
 from modules.finnews import Article, Company, canonical_url, company_key
 
 NSE_FEED = "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"
@@ -41,11 +43,30 @@ class NewsBatch:
     invalid: int = 0
 
 
-def fetch_bytes(url: str) -> bytes:
-    agent = "Mozilla/5.0 (compatible; StockRush/1.0)"
-    if urlsplit(url).hostname == "www.sec.gov":
-        agent = os.getenv("FINNEWS_SEC_USER_AGENT", "Stock Rush FinNEWS https://github.com/narkhedeajinkya/Stock_Rush")
-    with requests.get(url, headers={"User-Agent": agent}, timeout=(4, 8), stream=True) as response:
+class EdgarAccessError(MarketDataError):
+    def __init__(self, message: str, retry_after: str = ""):
+        super().__init__("DATA_UNAVAILABLE", message)
+        self.retry_after = retry_after
+
+
+def fetch_bytes(url: str, *, sec_agent: str | None = None) -> bytes:
+    agent = sec_agent or "Mozilla/5.0 (compatible; StockRush/1.0)"
+    with requests.get(
+        url, headers={"User-Agent": agent}, timeout=(4, 8), stream=True, allow_redirects=sec_agent is None,
+    ) as response:
+        if sec_agent and response.status_code in {403, 429}:
+            content = next(response.iter_content(8192), b"").lower()
+            if response.status_code == 429 or b"rate threshold" in content:
+                explanation = "SEC rate-limited EDGAR access."
+            elif b"undeclared automated tool" in content:
+                explanation = "SEC rejected the EDGAR contact declaration. Check FINNEWS_SEC_CONTACT or FINNEWS_SEC_USER_AGENT."
+            else:
+                explanation = "SEC denied access to EDGAR."
+            raise EdgarAccessError(
+                f"{explanation} HTTP {response.status_code}.", response.headers.get("Retry-After", ""),
+            )
+        if sec_agent and 300 <= response.status_code < 400:
+            raise EdgarAccessError(f"SEC redirected a configured EDGAR endpoint. HTTP {response.status_code}.")
         response.raise_for_status()
         body = bytearray()
         for chunk in response.iter_content(65536):
@@ -94,10 +115,9 @@ def nse_companies(_day: date) -> dict[str, tuple[Company, ...]]:
     return {key: tuple(companies.values()) for key, companies in registry.items()}
 
 
-@lru_cache(maxsize=2)
-def sec_companies(_day: date) -> dict[tuple[int, str], tuple[Company, ...]]:
+def sec_companies(body: bytes) -> dict[tuple[int, str], tuple[Company, ...]]:
     registry = {}
-    data = json.loads(fetch_bytes(SEC_REGISTRY))
+    data = json.loads(body)
     if not isinstance(data, dict) or data.get("fields") != ["cik", "name", "ticker", "exchange"]:
         raise ValueError("SEC exchange registry schema changed")
     for cik, name, ticker, exchange in data["data"]:
@@ -219,13 +239,67 @@ def sec_articles(body: bytes, market: str, now: datetime, registry) -> NewsBatch
     return NewsBatch(result, newest, unresolved, invalid)
 
 
+class EdgarFeed:
+    def __init__(self):
+        self.lock = Lock()
+        self.agent: str | None = None
+        self.registry = None
+        self.registry_date: date | None = None
+        self.feed: bytes | None = None
+        self.fetched_at: datetime | None = None
+        self.retry_at: datetime | None = None
+        self.problem: str | None = None
+
+    def read(self, now: datetime):
+        agent = load_sec_user_agent()
+        if not agent:
+            raise EdgarAccessError("EDGAR requires a contact email. Set FINNEWS_SEC_CONTACT in Stock Rush's .env file.")
+        with self.lock:
+            if agent != self.agent:
+                self.agent = agent
+                self.retry_at = None
+                self.fetched_at = None
+            if self.retry_at and now < self.retry_at:
+                raise EdgarAccessError(f"{self.problem} Next check after {self.retry_at:%H:%M UTC}.")
+            if self.fetched_at and now - self.fetched_at < timedelta(seconds=60):
+                return self.feed, self.registry
+
+            try:
+                if self.registry_date != now.date():
+                    self.registry = sec_companies(fetch_bytes(SEC_REGISTRY, sec_agent=agent))
+                    self.registry_date = now.date()
+                body = fetch_bytes(SEC_FEED, sec_agent=agent)
+            except EdgarAccessError as error:
+                retry = timedelta(minutes=5)
+                if error.retry_after.isdecimal():
+                    retry = max(retry, timedelta(seconds=int(error.retry_after[:10])))
+                elif error.retry_after:
+                    try:
+                        retry = max(retry, parsedate_to_datetime(error.retry_after) - now)
+                    except (ValueError, TypeError, OverflowError):
+                        pass
+                self.retry_at = now + retry
+                self.problem = str(error)
+                raise EdgarAccessError(f"{error} Next check after {self.retry_at:%H:%M UTC}.") from error
+
+            self.feed = body
+            self.fetched_at = now
+            self.retry_at = None
+            self.problem = None
+            return self.feed, self.registry
+
+
 class DisclosureProvider:
+    def __init__(self):
+        self.edgar = EdgarFeed()
+
     def fetch(self, market: str, since: datetime, now: datetime) -> NewsBatch:
         _, url = SOURCE_INFO[market]
-        body = fetch_bytes(url)
         if market in {"NYSE", "NASDAQ"}:
-            batch = sec_articles(body, market, now, sec_companies(now.date()))
+            body, registry = self.edgar.read(now)
+            batch = sec_articles(body, market, now, registry)
         else:
+            body = fetch_bytes(url)
             registry = nse_companies(now.date()) if market == "NSE" else {}
             batch = india_articles(body, market, now, registry)
         return NewsBatch(

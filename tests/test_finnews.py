@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,7 +8,10 @@ import requests
 from api.routes import app
 from modules.finnews import Article, Company, assess, canonical_url, priority_for
 from modules.finnews_service import NewsMonitor
-from providers.finnews import NewsBatch, india_articles, sec_articles
+from providers.finnews import (
+    SEC_FEED, SEC_REGISTRY, DisclosureProvider, EdgarAccessError, EdgarFeed, NewsBatch, fetch_bytes,
+    india_articles, sec_articles,
+)
 from providers.finnews_press import PublisherNewsProvider
 
 NOW = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
@@ -44,6 +48,108 @@ def test_normalization_and_exchange_resolution():
         canonical_url("http://example.com/")
     with pytest.raises(ValueError):
         india_articles(b"<!DOCTYPE rss><rss/>", "NSE", NOW, {})
+
+
+def test_edgar_contact_reads_dotenv_and_process_override(monkeypatch, tmp_path):
+    from config import load_sec_user_agent
+
+    monkeypatch.setattr("config.__file__", str(tmp_path / "config.py"))
+    monkeypatch.delenv("FINNEWS_SEC_USER_AGENT", raising=False)
+    monkeypatch.delenv("FINNEWS_SEC_CONTACT", raising=False)
+    (tmp_path / ".env").write_text("FINNEWS_SEC_CONTACT=filings@example.com\n", encoding="utf-8")
+    assert load_sec_user_agent() == "Stock Rush FinNEWS filings@example.com"
+
+    monkeypatch.setenv("FINNEWS_SEC_USER_AGENT", "Example Monitor <sec@example.org>")
+    assert load_sec_user_agent() == "Example Monitor <sec@example.org>"
+    monkeypatch.setenv("FINNEWS_SEC_USER_AGENT", "Example Monitor https://example.org")
+    assert load_sec_user_agent() is None
+
+
+def test_edgar_shares_requests_and_keeps_market_mapping(monkeypatch):
+    fixture = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+    <entry><title>8-K - Example (0000123456) (Filer)</title>
+    <link href="https://www.sec.gov/Archives/filing.htm"/>
+    <id>example-1</id><updated>2026-12-30T06:30:00-05:00</updated>
+    <summary>Item 2.02: Results of Operations and Financial Condition</summary></entry></feed>"""
+    registry = json.dumps({
+        "fields": ["cik", "name", "ticker", "exchange"],
+        "data": [[123456, "Example Limited", "DEMO", "NYSE"]],
+    }).encode()
+    calls = []
+
+    def get(url, *, sec_agent):
+        calls.append((url, sec_agent))
+        return {SEC_REGISTRY: registry, SEC_FEED: fixture}[url]
+
+    monkeypatch.setattr("providers.finnews.fetch_bytes", get)
+    monkeypatch.setattr("providers.finnews.load_sec_user_agent", lambda: "Example Monitor sec@example.com")
+    provider = DisclosureProvider()
+    since = NOW - timedelta(days=1)
+    row, = provider.fetch("NYSE", since, NOW).articles
+    assert row.companies == (ISSUER,)
+    assert row.official
+    assert not provider.fetch("NASDAQ", since, NOW).articles
+    assert calls == [(SEC_REGISTRY, "Example Monitor sec@example.com"), (SEC_FEED, "Example Monitor sec@example.com")]
+
+
+def test_edgar_honors_retry_after_and_allows_a_corrected_declaration(monkeypatch):
+    calls = []
+    agent = ["Example Monitor sec@example.com"]
+
+    def get(url, *, sec_agent):
+        calls.append(sec_agent)
+        raise EdgarAccessError("SEC rate-limited EDGAR access. HTTP 403.", "600")
+
+    monkeypatch.setattr("providers.finnews.fetch_bytes", get)
+    monkeypatch.setattr("providers.finnews.load_sec_user_agent", lambda: agent[0])
+    feed = EdgarFeed()
+    with pytest.raises(EdgarAccessError, match="HTTP 403"):
+        feed.read(NOW)
+    with pytest.raises(EdgarAccessError, match="12:10 UTC"):
+        feed.read(NOW + timedelta(minutes=6))
+    assert len(calls) == 1
+
+    agent[0] = "Example Monitor corrected@example.com"
+    with pytest.raises(EdgarAccessError, match="HTTP 403"):
+        feed.read(NOW + timedelta(minutes=6))
+    assert calls[-1] == agent[0]
+    assert len(calls) == 2
+
+
+def test_edgar_reports_undeclared_tool_and_disables_redirects(monkeypatch):
+    class BlockedResponse:
+        status_code = 403
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def iter_content(self, _):
+            yield b"<title>Your Request Originates from an Undeclared Automated Tool</title>"
+
+    def get(url, **options):
+        assert url == SEC_FEED
+        assert options["headers"]["User-Agent"] == "Example Monitor sec@example.com"
+        assert options["allow_redirects"] is False
+        return BlockedResponse()
+
+    monkeypatch.setattr("providers.finnews.requests.get", get)
+    with pytest.raises(EdgarAccessError, match="rejected the EDGAR contact declaration"):
+        fetch_bytes(SEC_FEED, sec_agent="Example Monitor sec@example.com")
+
+
+def test_missing_edgar_contact_does_not_request_sec(monkeypatch):
+    monkeypatch.setattr("providers.finnews.load_sec_user_agent", lambda: None)
+
+    def unexpected(*_, **__):
+        pytest.fail("EDGAR request made without a contact")
+
+    monkeypatch.setattr("providers.finnews.fetch_bytes", unexpected)
+    with pytest.raises(EdgarAccessError, match="FINNEWS_SEC_CONTACT"):
+        EdgarFeed().read(NOW)
 
 
 def test_sec_uses_explicit_exchange_registration():

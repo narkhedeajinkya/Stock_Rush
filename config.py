@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,6 +32,31 @@ def load_massive_api_key() -> str | None:
         value = (values.get(name) or "").strip()
         if value:
             return value
+    return None
+
+
+def load_sec_user_agent() -> str | None:
+    """Read the EDGAR identification string without exposing it in source health."""
+    full_name = "FINNEWS_SEC_USER_AGENT"
+    contact_name = "FINNEWS_SEC_CONTACT"
+    full = os.getenv(full_name, "").strip()
+    contact = os.getenv(contact_name, "").strip()
+    if not full and not contact:
+        path = Path(__file__).with_name(".env")
+        values = dotenv_values(path, interpolate=False, encoding="utf-8-sig")
+        full = (values.get(full_name) or "").strip()
+        contact = (values.get(contact_name) or "").strip()
+    email = r"[A-Za-z0-9.!#$%&'*+/=?^_{}|~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
+    if not full:
+        full = contact
+    if re.fullmatch(email, full):
+        full = f"Stock Rush FinNEWS {full}"
+    if (
+        0 < len(full) <= 256
+        and all(" " <= character <= "~" for character in full)
+        and re.search(rf"(?:^|[ <(]){email}(?:$|[ >)])", full)
+    ):
+        return full
     return None
 
 
