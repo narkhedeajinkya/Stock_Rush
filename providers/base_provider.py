@@ -71,7 +71,10 @@ class ExchangeProvider(ABC):
     def _download_headers(self, hostname: str) -> dict[str, str]:
         return {}
 
-    def _download(self, day: date, name: str, template: str | None, size_limit: int) -> bytes:
+    def _download(
+        self, day: date, name: str, template: str | None, size_limit: int,
+        *, timeout: tuple[int, int] = (5, 15), retry_limit: int = 2,
+    ) -> bytes:
         if not template:
             raise ArchiveMissing(f"No {self.market} source supplied {name} for {day}.")
         try:
@@ -84,13 +87,13 @@ class ExchangeProvider(ABC):
             raise ArchiveError("The configured archive URL template is invalid.") from exc
         if endpoint.scheme != "https" or not endpoint.hostname or endpoint.username:
             raise ArchiveError("The archive feed must use an HTTPS URL without inline credentials.")
-        retry = Retry(total=2, backoff_factor=0.4, status_forcelist=(429, 500, 502, 503, 504),
-                      allowed_methods={"GET"}, respect_retry_after_header=False)
+        retry = Retry(total=retry_limit, backoff_factor=0.4, status_forcelist=(429, 500, 502, 503, 504),
+                      allowed_methods={"GET"}, respect_retry_after_header=False, raise_on_status=False)
         try:
             with requests.Session() as client:
                 client.mount("https://", HTTPAdapter(max_retries=retry))
                 with client.get(url, headers=self._download_headers(endpoint.hostname),
-                                stream=True, timeout=(5, 15), allow_redirects=False) as response:
+                                stream=True, timeout=timeout, allow_redirects=False) as response:
                     if response.status_code in (404, 410):
                         raise ArchiveMissing(f"The {self.market} feed has no {name} file for {day}.")
                     if response.status_code != 200:
@@ -120,23 +123,30 @@ class ExchangeProvider(ABC):
     def load(self, day: date) -> Archive:
         name = self.filename(day)
         payload = self._local_file(name, MAX_ARCHIVE_BYTES)
-        if payload is not None:
+        if payload is None:
+            return self._load_remote(day, name)
+        if len(payload) > MAX_ARCHIVE_BYTES:
+            raise ArchiveError("The archive exceeds the size limit.")
+        frame = unpack(payload, name.removesuffix(".zip"))
+        self._validate(frame, day)
+        return Archive(frame, f"{self.market} local archive / {name}")
+
+    def _load_remote(self, day: date, name: str) -> Archive:
+        return self._load_archive_url(day, name, self.url_template)
+
+    def _load_archive_url(
+        self, day: date, name: str, template: str | None,
+        *, timeout: tuple[int, int] = (5, 15), retry_limit: int = 2,
+    ) -> Archive:
+        payload = self._download(day, name, template, MAX_CSV_BYTES, timeout=timeout, retry_limit=retry_limit)
+        if payload.startswith(b"PK"):
             if len(payload) > MAX_ARCHIVE_BYTES:
                 raise ArchiveError("The archive exceeds the size limit.")
             frame = unpack(payload, name.removesuffix(".zip"))
-            source = f"{self.market} local archive / {name}"
         else:
-            payload = self._download(day, name, self.url_template, MAX_CSV_BYTES)
-            hostname = urlsplit(self.url_template).hostname
-            if payload.startswith(b"PK"):
-                if len(payload) > MAX_ARCHIVE_BYTES:
-                    raise ArchiveError("The archive exceeds the size limit.")
-                frame = unpack(payload, name.removesuffix(".zip"))
-            else:
-                frame = read_csv(payload)
-            source = f"{self.market} HTTPS feed / {hostname} / {day.isoformat()}"
+            frame = read_csv(payload)
         self._validate(frame, day)
-        return Archive(frame, source)
+        return Archive(frame, f"{self.market} HTTPS feed / {urlsplit(template).hostname} / {day.isoformat()}")
 
     def _validate(self, frame: pd.DataFrame, day: date) -> None:
         required = {"TradDt", "Sgmt", "Src", "FinInstrmId", "ISIN", "TckrSymb", "SctySrs",

@@ -10,6 +10,10 @@ BUCKETS = ("5%", "10%", "15%", "20%", "25%+")
 MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 MAX_CSV_BYTES = 64 * 1024 * 1024
 NSE_ARCHIVE_URL = "https://archives.nseindia.com/content/cm/{filename}"
+NSE_ARCHIVE_MIRRORS = (
+    "https://nsearchives.nseindia.in/content/cm/{filename}",
+    "https://nsearchives.nseindia.com/content/cm/{filename}",
+)
 BSE_ARCHIVE_URL = "https://www.bseindia.com/download/BhavCopy/Equity/{csv_filename}"
 
 

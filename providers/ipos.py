@@ -11,6 +11,7 @@ from providers.ipo_sources import (
     GURU, NSE, bse_calendar, guru_allotment, guru_detail, guru_drafts, guru_schedule, nse_calendar, nse_offerdocs,
 )
 from providers.massive_ipos import us_upcoming_ipos
+from providers.nse_sources import nse_source_urls
 
 USER_AGENT = "Mozilla/5.0 (compatible; StockRush/1.0)"
 NSE_CALENDAR = f"{NSE}/market-data/all-upcoming-issues-ipo"
@@ -55,32 +56,38 @@ def fetch(client, url, referer=None):
 
 
 def fetch_source(client, spec, market, today):
-    name, url, referer, parse, mode = spec
-    detail = None
-    try:
-        observed = parse(fetch(client, url, referer), name, mode)
-        attributed = [item for item in observed if market in item.ipo.exchanges]
-        if parse is guru_schedule:
-            schedule_dates = [o.ipo.closing_date or o.ipo.listing_date for o in observed]
-            latest = max((day for day in schedule_dates if day), default=None)
-            if latest and latest < today - timedelta(days=30):
-                raise ValueError(f"Most recent calendar date was {latest.isoformat()}")
-        records = attributed
-        status = "ok"
-    except httpx.HTTPStatusError as error:
-        records = []
-        status = "unavailable"
-        detail = f"HTTP {error.response.status_code}"
-    except httpx.RequestError:
-        records = []
-        status = "unavailable"
-        detail = "Network request failed"
-    except ValueError as error:
-        records = []
-        status = "unavailable"
-        detail = str(error) if type(error) is ValueError else "Could not decode the response"
-    return records, IPOSource(
-        name=name, url=url, status=status, records=len(records), detail=detail, fetched_at=datetime.now(IST),
+    name, primary_url, referer, parse, mode = spec
+    failures = []
+    candidates = nse_source_urls(primary_url)
+    for url in candidates:
+        origin = urlparse(url).netloc
+        page = referer.replace(urlparse(primary_url).netloc, origin, 1) if referer else None
+        try:
+            observed = parse(fetch(client, url, page), name, mode)
+            if parse is guru_schedule:
+                schedule_dates = [o.ipo.closing_date or o.ipo.listing_date for o in observed]
+                latest = max((day for day in schedule_dates if day), default=None)
+                if latest and latest < today - timedelta(days=30):
+                    raise ValueError(f"Most recent calendar date was {latest.isoformat()}")
+        except httpx.HTTPStatusError as error:
+            detail = f"HTTP {error.response.status_code}"
+            if error.response.status_code == 429:
+                failures.append((origin, detail))
+                break
+        except httpx.RequestError:
+            detail = "Network request failed"
+        except ValueError as error:
+            detail = str(error) if type(error) is ValueError else "Could not decode the response"
+        else:
+            records = [item for item in observed if market in item.ipo.exchanges]
+            return records, IPOSource(
+                name=name, url=url, status="ok", records=len(records), fetched_at=datetime.now(IST),
+            )
+        failures.append((origin, detail))
+
+    detail = failures[0][1] if len(failures) == 1 else " ".join(f"{host}: {problem}." for host, problem in failures)
+    return [], IPOSource(
+        name=name, url=primary_url, status="unavailable", detail=detail, fetched_at=datetime.now(IST),
     )
 
 

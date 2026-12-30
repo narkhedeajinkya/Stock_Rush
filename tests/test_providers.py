@@ -3,11 +3,13 @@ from zipfile import ZipFile
 
 import pytest
 
+from config import NSE_ARCHIVE_MIRRORS, NSE_ARCHIVE_URL
 from conftest import DAY, NOW, PREVIOUS
 from helpers.trading_calendar import IST
 from main import market_movers
-from providers.base_provider import ArchiveError
+from providers.base_provider import ArchiveError, ArchiveMissing
 from providers.bse_provider import BSEProvider
+from providers.nse_provider import NSEProvider
 
 
 @pytest.mark.parametrize("market", ["NSE", "BSE"])
@@ -79,7 +81,7 @@ def test_downloads_default_exchange_report_without_local_files(market, expected_
             assert "StockRush/1.0" in headers["User-Agent"]
             assert "text/csv" in headers["Accept"]
         else:
-            assert headers == {}
+            assert "StockRush/1.0" in headers["User-Agent"]
         return Reply()
 
     monkeypatch.setattr("requests.Session.get", download)
@@ -91,6 +93,57 @@ def test_downloads_default_exchange_report_without_local_files(market, expected_
     assert result.summary.total_stocks_analyzed == 1
     assert requested == [expected_url]
     assert "HTTPS feed" in result.sources["bhavcopy"]
+
+
+def test_nse_alternate_archive_is_validated_after_an_upstream_failure(archive, monkeypatch):
+    path = archive("NSE", DAY, [{}])
+    payload = path.read_bytes()
+    seen = []
+
+    class Reply:
+        def __init__(self, status, body=b""):
+            self.status_code = status
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def iter_content(self, chunk_size):
+            yield self.body
+
+    def download(self, url, **kwargs):
+        seen.append(url)
+        replies = (Reply(403), Reply(200, b"<html>temporarily unavailable</html>"), Reply(200, payload))
+        return replies[len(seen) - 1]
+
+    monkeypatch.setattr("requests.Session.get", download)
+    result = NSEProvider(None, NSE_ARCHIVE_URL).load(date.fromisoformat(DAY))
+    assert seen == [url.format(filename=path.name) for url in (NSE_ARCHIVE_URL, *NSE_ARCHIVE_MIRRORS)]
+    assert "nsearchives.nseindia.com" in result.source
+    assert result.frame.iloc[0]["TradDt"] == DAY
+
+
+@pytest.mark.parametrize("all_missing", [True, False])
+def test_nse_keeps_missing_archives_distinct_from_unavailable_hosts(monkeypatch, all_missing):
+    provider = NSEProvider(None, NSE_ARCHIVE_URL)
+
+    def load_url(day, name, url, **options):
+        if not all_missing and url == NSE_ARCHIVE_URL:
+            raise ArchiveError("HTTP 403")
+        raise ArchiveMissing("Report missing")
+
+    monkeypatch.setattr(provider, "_load_archive_url", load_url)
+    expected = ArchiveMissing if all_missing else ArchiveError
+    with pytest.raises(expected) as error:
+        provider.load(date.fromisoformat(DAY))
+
+    assert isinstance(error.value, ArchiveMissing) is all_missing
+    assert "nsearchives.nseindia.in" in str(error.value)
+    if not all_missing:
+        assert "HTTP 403" in str(error.value)
 
 
 def test_https_fallback_from_local_cache(archive, settings, monkeypatch):

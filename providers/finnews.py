@@ -12,7 +12,9 @@ import requests
 from bs4 import BeautifulSoup
 
 from helpers.trading_calendar import IST
+from models import MarketDataError
 from modules.finnews import Article, Company, canonical_url, company_key
+from providers.nse_sources import nse_source_urls
 
 NSE_FEED = "https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"
 BSE_FEED = "https://www.bseindia.com/data/xml/announcements.aspx"
@@ -70,19 +72,43 @@ def plain_text(value: str) -> str:
     return " ".join(value.split())
 
 
+def nse_document(url: str, parse):
+    failures = []
+    for candidate in nse_source_urls(url):
+        try:
+            return parse(fetch_bytes(candidate))
+        except requests.HTTPError as error:
+            code = error.response.status_code if error.response is not None else None
+            if code == 429:
+                raise
+            detail = f"HTTP {code}" if code else "HTTP request failed"
+        except requests.RequestException:
+            detail = "Network request failed"
+        except (ValueError, SyntaxError, csv.Error):
+            detail = "Unexpected document format"
+        failures.append(f"{urlsplit(candidate).hostname}: {detail}")
+    raise MarketDataError("DATA_UNAVAILABLE", f"NSE {urlsplit(url).path} unavailable. " + ". ".join(failures))
+
+
+def nse_listing_csv(body: bytes) -> list[Company]:
+    companies = []
+    for row in csv.DictReader(io.StringIO(body.decode("utf-8-sig"))):
+        fields = {key.strip(): value for key, value in row.items() if key and value}
+        name = (fields.get("NAME OF COMPANY") or fields.get("NAME_OF_COMPANY") or "").strip()
+        symbol = fields.get("SYMBOL", "").strip()
+        if name and symbol:
+            companies.append(Company(symbol=symbol, name=name))
+    if not companies:
+        raise ValueError("NSE listing registry had no companies")
+    return companies
+
+
 @lru_cache(maxsize=2)
 def nse_companies(_day: date) -> dict[str, tuple[Company, ...]]:
     registry = {}
     for url in NSE_REGISTRY:
-        text = fetch_bytes(url).decode("utf-8-sig")
-        for row in csv.DictReader(io.StringIO(text)):
-            fields = {key.strip(): value for key, value in row.items() if key and value}
-            name = (fields.get("NAME OF COMPANY") or fields.get("NAME_OF_COMPANY") or "").strip()
-            symbol = fields.get("SYMBOL", "").strip()
-            if name and symbol:
-                registry.setdefault(company_key(name), {})[symbol] = Company(symbol=symbol, name=name)
-    if not registry:
-        raise ValueError("NSE listing registry had no companies")
+        for company in nse_document(url, nse_listing_csv):
+            registry.setdefault(company_key(company.name), {})[company.symbol] = company
     return {key: tuple(companies.values()) for key, companies in registry.items()}
 
 
@@ -143,9 +169,11 @@ def india_articles(body: bytes, market: str, now: datetime, registry) -> NewsBat
 class DisclosureProvider:
     def fetch(self, market: str, since: datetime, now: datetime) -> NewsBatch:
         _, url = DISCLOSURE_SOURCES[market]
-        body = fetch_bytes(url)
-        registry = nse_companies(now.date()) if market == "NSE" else {}
-        batch = india_articles(body, market, now, registry)
+        if market == "NSE":
+            registry = nse_companies(now.date())
+            batch = nse_document(url, lambda body: india_articles(body, market, now, registry))
+        else:
+            batch = india_articles(fetch_bytes(url), market, now, {})
         return NewsBatch(
             [article for article in batch.articles if article.published_at >= since],
             batch.newest, batch.unresolved, batch.invalid,

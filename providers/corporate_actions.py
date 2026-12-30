@@ -15,6 +15,7 @@ from modules.corporate_actions import (
     ACTION, RATIO, CorporateActionsError, PublishedAction, parse_ex_date, positive_number,
 )
 from modules.data_processor import NSE_EQUITY_SERIES
+from providers.nse_sources import nse_source_urls
 
 NSE = "https://www.nseindia.in"
 NSE_CALENDAR = f"{NSE}/api/corporates-corporateActions"
@@ -198,6 +199,19 @@ def json_rows(session: requests.Session, url: str, params: dict, referer: str) -
     raise CorporateActionsError(502, "Corporate-actions source did not complete pagination.")
 
 
+def nse_rows(session: requests.Session, url: str, params: dict, referer: str) -> list[dict]:
+    errors = []
+    for candidate in nse_source_urls(url):
+        hostname = urlsplit(candidate).hostname
+        try:
+            return json_rows(session, candidate, params, referer.replace(urlsplit(url).netloc, hostname, 1))
+        except CorporateActionsError as error:
+            if "HTTP 429" in str(error):
+                raise
+            errors.append(f"{hostname}: {error}")
+    raise CorporateActionsError(503, " ".join(errors))
+
+
 def nse_report(session: requests.Session, today: date) -> ProviderReport:
     rows = []
     notes = [
@@ -206,15 +220,15 @@ def nse_report(session: requests.Session, today: date) -> ProviderReport:
     start = (today - timedelta(days=DISCLOSURE_DAYS - 1)).strftime("%d-%m-%Y")
     yesterday = (today - timedelta(days=1)).strftime("%d-%m-%Y")
     for index in ("equities", "sme"):
-        for row in json_rows(session, NSE_CALENDAR, {"index": index}, NSE_PAGE):
+        for row in nse_rows(session, NSE_CALENDAR, {"index": index}, NSE_PAGE):
             if action := calendar_row("NSE", row):
                 rows.append(action)
         try:
             # Recent dated actions prevent an already-completed notice from reappearing as pending.
-            recent = [action for row in json_rows(
+            recent = [action for row in nse_rows(
                 session, NSE_CALENDAR, {"index": index, "from_date": start, "to_date": yesterday}, NSE_PAGE)
                       if (action := calendar_row("NSE", row)) is not None]
-            disclosures = [action for row in json_rows(
+            disclosures = [action for row in nse_rows(
                 session, NSE_DISCLOSURES, {"index": index, "from_date": start, "to_date": today.strftime("%d-%m-%Y")},
                 f"{NSE}/companies-listing/corporate-filings-announcements")
                            if (action := nse_disclosure(row)) is not None]
