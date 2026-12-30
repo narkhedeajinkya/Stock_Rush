@@ -10,3 +10,4 @@ requests>=2.32,<3
 streamlit>=1.65,<2
 tzdata>=2025.1
 uvicorn>=0.30,<1
+websockets>=13,<17

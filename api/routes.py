@@ -2,6 +2,7 @@ from datetime import datetime
 
 from fastapi import FastAPI, HTTPException, Response
 
+from api.finnews import finnews_lifespan, router as finnews_router
 from config import MARKETS, US_MARKETS, load_massive_api_key
 from helpers.trading_calendar import TradingCalendar
 
@@ -13,7 +14,8 @@ from providers.corporate_actions import fetch_corporate_actions
 from providers.ipos import upcoming_ipos
 from providers.massive_corporate_actions import fetch_us_actions
 
-app = FastAPI(title="Stock Rush", version="1.0.0")
+app = FastAPI(title="Stock Rush", version="1.0.0", lifespan=finnews_lifespan)
+app.include_router(finnews_router)
 HTTP_STATUS = {
     "INVALID_MARKET": 400,
     "INVALID_DATE": 400,
