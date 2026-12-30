@@ -1,6 +1,7 @@
 import csv
 import io
 from datetime import date, datetime
+from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
@@ -12,6 +13,27 @@ from modules.data_fetcher import select_provider
 DAY = "2026-12-24"
 PREVIOUS = "2026-12-23"
 NOW = datetime(2026, 12, 27, 12, tzinfo=IST)
+
+
+@pytest.fixture
+def dashboard_session():
+    from streamlit.testing.v1 import AppTest
+
+    path = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
+    return lambda: AppTest.from_file(str(path)).run()
+
+
+@pytest.fixture
+def signed_in_dashboard(dashboard_session, monkeypatch):
+    def sign_in():
+        key = "stock-rush-test-access"
+        monkeypatch.setenv("STOCK_RUSH_ACCESS_KEY", key)
+        dashboard = dashboard_session()
+        dashboard.text_input[0].input(key)
+        dashboard.button[0].click().run()
+        return dashboard
+
+    return sign_in
 
 
 @pytest.fixture

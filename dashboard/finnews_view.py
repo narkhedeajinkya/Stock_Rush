@@ -5,6 +5,7 @@ import requests
 import streamlit as st
 
 from config import MARKETS, US_MARKETS
+from dashboard.access import is_signed_in
 from helpers.trading_calendar import ET, IST
 from modules.finnews import CATEGORIES, PRIORITIES
 
@@ -26,6 +27,8 @@ def show_finnews(api_url: str):
 
 @st.fragment(run_every="5s")
 def news_feed(api_url: str, market: str):
+    if not is_signed_in():
+        return
     zone = ET if market in US_MARKETS else IST
 
     def local_time(value):
