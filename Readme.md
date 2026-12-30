@@ -56,6 +56,8 @@ Set `STOCK_RUSH_ACCESS_KEY` in the project-root `.env` locally or in the Streaml
 
 Use HTTPS for the hosted dashboard and keep FastAPI on the host's private network. Keep the dashboard access key separate from any market-data API keys.
 
+After sign-in, the dashboard automatically calls the API health endpoint at `STOCK_RUSH_API_URL`. The tabs open when the API responds. If startup takes more than two minutes, use **Retry connection**.
+
 ## IPO tracker
 
 In the dashboard, open **IPOs**, select NSE, BSE, NYSE, or NASDAQ, then click **Load IPOs**. The tracker fetches data on demand. NSE and BSE use public sources, and the U.S. exchanges use the existing Massive API key from .env.
