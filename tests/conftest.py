@@ -16,8 +16,10 @@ NOW = datetime(2026, 12, 27, 12, tzinfo=IST)
 
 
 @pytest.fixture
-def dashboard_session():
+def dashboard_session(monkeypatch):
     from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr("dashboard.readiness.api_is_ready", lambda _: True)
 
     path = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
     return lambda: AppTest.from_file(str(path)).run()

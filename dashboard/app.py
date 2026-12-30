@@ -11,6 +11,7 @@ from dashboard.access import require_access_key
 from dashboard.corporate_actions import show_corporate_actions
 from dashboard.finnews_view import show_finnews
 from dashboard.ipo_view import show_ipos
+from dashboard.readiness import require_ready_api
 from helpers.trading_calendar import FIRST_SESSION, TradingCalendar
 
 API = os.getenv("STOCK_RUSH_API_URL", "http://127.0.0.1:8000").rstrip("/")
@@ -117,6 +118,7 @@ def app():
     require_access_key()
     with st.container(horizontal=True, horizontal_alignment="right"):
         st.button("Sign out", on_click=st.session_state.clear)
+    require_ready_api(API)
     movers, actions, ipos, news = st.tabs(["Market movers", "Corporate actions", "IPOs", "FinNEWS"])
     with movers:
         show_market_movers()
