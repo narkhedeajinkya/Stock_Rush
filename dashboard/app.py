@@ -8,6 +8,7 @@ import streamlit as st
 
 from config import MARKETS, US_MARKETS
 from dashboard.corporate_actions import show_corporate_actions
+from dashboard.finnews_view import show_finnews
 from dashboard.ipo_view import show_ipos
 from helpers.trading_calendar import FIRST_SESSION, TradingCalendar
 
@@ -112,13 +113,15 @@ def show_market_movers():
 def app():
     st.set_page_config(page_title="Stock Rush", layout="wide")
     st.title("Stock Rush")
-    movers, actions, ipos = st.tabs(["Market movers", "Corporate actions", "IPOs"])
+    movers, actions, ipos, news = st.tabs(["Market movers", "Corporate actions", "IPOs", "FinNEWS"])
     with movers:
         show_market_movers()
     with actions:
         show_corporate_actions(API)
     with ipos:
         show_ipos(API)
+    with news:
+        show_finnews(API)
 
 
 app()
